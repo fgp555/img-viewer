@@ -8,7 +8,7 @@ public partial class MainWindow
 
     private void ToggleForegroundTopmost(nint viewerHandle)
     {
-        nint foreground = GetForegroundWindow();
+        nint foreground = ExternalTopmostPins.ResolveTarget(GetForegroundWindow());
         if (foreground == 0 || foreground == GetDesktopWindow() || foreground == GetShellWindow())
         {
             return;
@@ -17,7 +17,9 @@ public partial class MainWindow
         var viewer=System.Windows.Application.Current.Windows.OfType<MainWindow>()
             .FirstOrDefault(window=>new System.Windows.Interop.WindowInteropHelper(window).Handle==foreground);
         if(viewer is not null){viewer.ToggleViewerTopmost();return;}
-        if (!ToggleWindowTopmost(foreground))
+        bool disabling=ExternalTopmostPins.IsTracked(foreground)||IsWindowTopmost(foreground);
+        bool changed=disabling?ExternalTopmostPins.Disable(foreground):ToggleWindowTopmost(foreground);
+        if (!changed)
             StatusText.Text = "No se pudo cambiar Siempre visible en la ventana activa.";
         else
         {
@@ -39,6 +41,12 @@ public partial class MainWindow
         if(windowedMode is {} previous){previous.WasTopmost=pinned;windowedMode=previous;}
         else Topmost=pinned;
         UpdateTopmostIndicator();ShowTopmostNotice(pinned,"IMG Viewer");
+    }
+    internal void ResetViewerTopmost()
+    {
+        if(windowedMode is {} previous){previous.WasTopmost=false;windowedMode=previous;}
+        Topmost=false;
+        UpdateTopmostIndicator();
     }
     private void TopmostPin_Click(object sender,System.Windows.RoutedEventArgs e)=>ToggleViewerTopmost();
     private void UpdateTopmostIndicator()

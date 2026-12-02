@@ -169,14 +169,30 @@ internal sealed class NativeScreenCaptureWindow : F.Form
         for(int i=0;i<snapshot.Windows.Count;i++)
         {
             var window=snapshot.Windows[i];if(!Local(window).Contains(point))continue;
-            if(regions.TryGetValue(i,out var areas))next.AddRange(areas.Where(area=>Local(area).Contains(point)));
-            next.Add(window);break;
+            var areas=regions.TryGetValue(i,out var detected)?detected:Array.Empty<Int32Rect>();
+            next=RankDetectedAreas(window,areas.Where(area=>Local(area).Contains(point)));
+            break;
         }
-        next=next.Distinct().OrderBy(area=>(long)area.Width*area.Height).ToList();
+
         if(leavingPreview && next.Count==0){SetSelection(detectedSelection);return;}
         if(!next.SequenceEqual(candidates))candidateIndex=0;
         candidates=next;detectedSelection=next.Count==0?D.Rectangle.Empty:Local(next[candidateIndex]);
         if(selection!=detectedSelection){SetSelection(detectedSelection);Invalidate();}
+    }
+    internal static List<Int32Rect> RankDetectedAreas(Int32Rect window,IEnumerable<Int32Rect> areas)
+    {
+        long windowArea=(long)window.Width*window.Height;
+        var children=areas.Where(area=>area.Width>0&&area.Height>0&&area!=window&&
+            area.X>=window.X&&area.Y>=window.Y&&(long)area.X+area.Width<=(long)window.X+window.Width&&
+            (long)area.Y+area.Height<=(long)window.Y+window.Height).Distinct().ToArray();
+        bool Content(Int32Rect area)=>area.Width>=120&&area.Height>=96&&
+            (long)area.Width*area.Height>=windowArea*.15&&
+            area.Width<=area.Height*8.0&&area.Height<=area.Width*8.0;
+        // Prefer substantial content; retain thin toolbars only as explicit wheel choices.
+        var result=children.Where(Content).OrderBy(area=>(long)area.Width*area.Height).ToList();
+        result.Add(window);
+        result.AddRange(children.Where(area=>!Content(area)).OrderByDescending(area=>(long)area.Width*area.Height));
+        return result;
     }
     protected override void OnMouseDown(F.MouseEventArgs e)
     {

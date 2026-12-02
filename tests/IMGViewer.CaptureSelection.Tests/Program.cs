@@ -37,6 +37,14 @@ internal static class Program
         try
         {
             var snapshot=Snapshot();
+            var parent=new Int32Rect(0,0,1430,900);
+            var toolbar=new Int32Rect(0,50,1430,46);
+            var body=new Int32Rect(0,160,1430,740);
+            var rank=(List<Int32Rect>)Native.GetMethod("RankDetectedAreas",Flags)!.Invoke(null,new object[]{parent,new[]{toolbar,body,body,new Int32Rect(-10,0,100,100)}})!;
+            Check(rank.SequenceEqual(new[]{body,parent,toolbar}),"Content/window/control ranking or containment failed");
+            rank=(List<Int32Rect>)Native.GetMethod("RankDetectedAreas",Flags)!.Invoke(null,new object[]{parent,new[]{toolbar}})!;
+            Check(rank.SequenceEqual(new[]{parent,toolbar}),"Toolbar must remain a wheel alternative");
+
             Run(snapshot,form=>{
                 Call(form,"OnMouseDown",Mouse(100,100));
                 Call(form,"SetSelection",new D.Rectangle(100,100,320,180));
@@ -64,9 +72,9 @@ internal static class Program
                 Call(form,"UpdateDetectedAreas",snapshot,new Dictionary<int,IReadOnlyList<Int32Rect>>{{0,new List<Int32Rect>{new(-20,50,100,80)}}});
                 // Hardware cursor is independent; choose a point explicitly for this deterministic test.
                 Call(form,"UpdateDetectedSelection",new D.Point(100,110));
-                Check((D.Rectangle)Field(form,"selection")! ==new D.Rectangle(80,100,100,80),"Nested area selection failed");
+                Check((D.Rectangle)Field(form,"selection")! ==new D.Rectangle(50,80,400,300),"Small control must not be the default");
                 Call(form,"OnMouseWheel",new F.MouseEventArgs(F.MouseButtons.None,0,100,110,-120));
-                Check((D.Rectangle)Field(form,"selection")! ==new D.Rectangle(50,80,400,300),"Wheel did not cycle detected areas");
+                Check((D.Rectangle)Field(form,"selection")! ==new D.Rectangle(80,100,100,80),"Wheel must reach small controls");
                 Call(form,"OnMouseDown",Mouse(100,110));Call(form,"OnMouseUp",Mouse(100,110));
             });
             Run(snapshot,form=>{

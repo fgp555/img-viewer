@@ -13,9 +13,23 @@ internal static class ExternalTopmostPins
     private static readonly List<nint> hooks=[];
     private static readonly WinEventProc callback=OnEvent;
     private static bool queued;
+    internal static nint ResolveTarget(nint foreground)
+    {
+        foreach(var pair in pins)
+            if(new WindowInteropHelper(pair.Value).Handle==foreground)return pair.Key;
+        return foreground;
+    }
+    internal static bool IsTracked(nint target)=>pins.ContainsKey(target);
+    internal static bool Disable(nint target)
+    {
+        // Remove the overlay before changing Z order so it cannot become the hotkey target.
+        Remove(target);
+        if(!IsWindow(target))return true;
+        return SetWindowPos(target,-2,0,0,0,0,0x13)&&(GetWindowLongW(target,-20)&8)==0;
+    }
     internal static void Track(nint target,bool pinned)
     {
-        if(!pinned){Remove(target);return;}
+        if(!pinned){Disable(target);return;}
         if(pins.ContainsKey(target)){Refresh();return;}
         var pin=new Window {Title="IMG Viewer · Siempre visible",Width=32,Height=32,WindowStyle=WindowStyle.None,
             ResizeMode=ResizeMode.NoResize,ShowActivated=false,ShowInTaskbar=false,Topmost=true,
@@ -28,13 +42,16 @@ internal static class ExternalTopmostPins
         if(Application.Current.MainWindow is MainWindow main)button.Style=(Style)main.FindResource("FloatingButton");
         System.Windows.Automation.AutomationProperties.SetName(button,"Desactivar siempre visible");
         button.Click+=(_,_)=>{
-            if(IsWindow(target)&&SetWindowPos(target,-2,0,0,0,0,0x13))
-            {Remove(target);MainWindow.NotifyExternalTopmost(false,target);}
+            if(Disable(target))MainWindow.NotifyExternalTopmost(false,target);
         };
         pin.Content=new Border {CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,BorderThickness=new Thickness(0),Child=button};
         pin.SourceInitialized+=(_,_)=>{
             nint handle=new WindowInteropHelper(pin).Handle;
             SetWindowLongW(handle,-20,GetWindowLongW(handle,-20)|0x08000000|0x80);
+            HwndSource.FromHwnd(handle)?.AddHook((nint hwnd,int message,nint wParam,nint lParam,ref bool handled)=>{
+                if(message==0x21){handled=true;return 3;} // MA_NOACTIVATE, still deliver click
+                return 0;
+            });
         };
         pins.Add(target,pin);
         if(hooks.Count==0)
@@ -54,7 +71,21 @@ internal static class ExternalTopmostPins
     private static void OnEvent(nint hook,uint kind,nint target,int objectId,int child,uint thread,uint time)
     {
         if(kind>=0x8000&&(objectId!=0||!pins.ContainsKey(target)))return;
-        if(queued||Application.Current.Dispatcher.HasShutdownStarted)return;
+        if(Application.Current.Dispatcher.HasShutdownStarted)return;
+        // Closing to tray can reuse the same HWND. Forget the pin on hide/destroy,
+        // rather than rediscovering it when the application shows that HWND again.
+        if(kind is 0x8001 or 0x8003)
+        {
+            if(!pins.TryGetValue(target,out var expected))return;
+            Application.Current.Dispatcher.InvokeAsync(()=>{
+                if(!pins.TryGetValue(target,out var current)||!ReferenceEquals(current,expected))return;
+                if(kind==0x8003&&IsIconic(target)){current.Hide();return;}
+                if(kind==0x8003&&IsWindow(target))SetWindowPos(target,-2,0,0,0,0,0x13);
+                Remove(target);
+            },DispatcherPriority.Send);
+            return;
+        }
+        if(queued)return;
         queued=true;
         Application.Current.Dispatcher.InvokeAsync(()=>{queued=false;Refresh();},DispatcherPriority.Render);
     }
@@ -65,7 +96,9 @@ internal static class ExternalTopmostPins
         {
             nint target=pair.Key;var pin=pair.Value;
             if(!IsWindow(target)||(GetWindowLongW(target,-20)&8)==0){Remove(target);continue;}
-            if(!IsWindowVisible(target)||IsIconic(target)||active!=target){pin.Hide();continue;}
+            if(!IsWindowVisible(target)&&!IsIconic(target))
+            {SetWindowPos(target,-2,0,0,0,0,0x13);Remove(target);continue;}
+            if(IsIconic(target)||active!=target){pin.Hide();continue;}
             if(!GetWindowRect(target,out var rect))continue;
             double scale=Math.Max(96,GetDpiForWindow(target))/96.0;
             // Leave the caption controls at the far right unobstructed.
@@ -83,7 +116,8 @@ internal static class ExternalTopmostPins
     }
     internal static void Dispose()
     {
-        foreach(var target in pins.Keys.ToArray())Remove(target);
+        foreach(var target in pins.Keys.ToArray())
+        {if(IsWindow(target))SetWindowPos(target,-2,0,0,0,0,0x13);Remove(target);}
     }
     private delegate void WinEventProc(nint hook,uint kind,nint window,int objectId,int child,uint thread,uint time);
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect {public int Left,Top,Right,Bottom;}

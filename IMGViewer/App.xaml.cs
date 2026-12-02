@@ -214,6 +214,7 @@ public partial class App : Application
             return;
         }
 
+        window.ResetViewerTopmost();
         window.Hide();
         if (!trayTipShown)
         {

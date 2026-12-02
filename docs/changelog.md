@@ -1031,3 +1031,17 @@ Añadir cada cambio visible para el usuario con su fecha, el comportamiento y el
 
 - Entrar en zen ajusta la ventana al ratio de la imagen y restablece la vista ajustada. Conserva el tamaño de la ventana normal para restaurarlo al salir.
 - En zen, redimensionar conserva el ratio por defecto; Ctrl permite redimensionar libremente. En modo normal se mantiene el comportamiento anterior.
+
+### Reinicio de Siempre visible — 26 de noviembre de 2026
+
+- Cerrar IMG Viewer, incluido ocultarlo en la bandeja, desactiva Siempre visible y limpia el estado que restauraría pantalla completa.
+- Las ventanas externas ocultadas o cerradas dejan de estar fijadas y se elimina su indicador, incluso si reutilizan el mismo identificador al abrirse. Minimizar conserva el estado.
+- Al salir de IMG Viewer se liberan también las ventanas externas fijadas por la app.
+
+- Desactivar Siempre visible en una ventana externa elimina primero su chincheta y verifica que Windows haya retirado el estado. Repetir la desactivación no lo reactiva. El atajo reconoce la ventana asociada si la chincheta recibe el foco y esta rechaza la activación por clic.
+
+## Detección de áreas — 1 de diciembre de 2026
+
+- La selección automática prioriza regiones de contenido amplias y la ventana antes que barras estrechas o controles pequeños. La rueda mantiene el acceso a esos controles.
+- Solo se consideran las regiones de la primera ventana visible bajo el cursor, respetando el orden de superposición; los candidatos fuera de sus límites se descartan.
+- El arrastre manual conserva su rectángulo exacto. Clasificación local de candidatos existentes, sin nuevas librerías ni reconocimiento de imágenes.

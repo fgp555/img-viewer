@@ -52,6 +52,7 @@ public partial class MainWindow
             return;
         }
 
+        ResetViewerTopmost();
         SaveStartupPlacement();
         if (Application.Current is App app && app.TryHideViewer(this))
         {

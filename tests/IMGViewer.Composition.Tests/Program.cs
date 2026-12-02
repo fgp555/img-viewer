@@ -323,6 +323,21 @@ internal static class Program
                     Check(pinWindows.Count==1,"Repeated pin created duplicate overlay");
                     pinsType.GetMethod("Track",Flags)!.Invoke(null,new object[]{targetHandle,false});
                     Check(pinWindows.Count==0&&((IList)pinsType.GetField("hooks",Flags)!.GetValue(null)!).Count==0,"External pin removal leaked overlay/hooks");
+                    targetWindow.Topmost=false;targetWindow.Topmost=true;
+                    pinsType.GetMethod("Track",Flags)!.Invoke(null,new object[]{targetHandle,true});
+                    targetWindow.Hide();pinsType.GetMethod("Refresh",Flags)!.Invoke(null,null);
+                    Check(pinWindows.Count==0,"Hidden external window retained pin");
+                    targetWindow.Show();
+                    var nativePinned=(bool)Type.GetMethod("IsWindowTopmost",Flags)!.Invoke(null,new object[]{targetHandle})!;
+                    Check(!nativePinned,"Reopened external window remained topmost");
+                    targetWindow.Topmost=false;targetWindow.Topmost=true;
+                    pinsType.GetMethod("Track",Flags)!.Invoke(null,new object[]{targetHandle,true});
+                    var overlay=(Window)pinWindows[targetHandle]!;
+                    var overlayHandle=new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
+                    Check((nint)pinsType.GetMethod("ResolveTarget",Flags)!.Invoke(null,new object[]{overlayHandle})! == targetHandle,"Hotkey targeted overlay instead of external window");
+                    Check((bool)pinsType.GetMethod("Disable",Flags)!.Invoke(null,new object[]{targetHandle})!,"Explicit unpin failed");
+                    Check(!(bool)Type.GetMethod("IsWindowTopmost",Flags)!.Invoke(null,new object[]{targetHandle})!&&pinWindows.Count==0,"Unpin left native state or indicator active");
+                    Check((bool)pinsType.GetMethod("Disable",Flags)!.Invoke(null,new object[]{targetHandle})!&&!(bool)Type.GetMethod("IsWindowTopmost",Flags)!.Invoke(null,new object[]{targetHandle})!,"Repeated disable reactivated external window");
                     targetWindow.Close();window.Activate();
                     Check((bool)Call(null,"ShouldConstrainPhotoResize",true,false)!,"Zen default must preserve ratio");
                     Check(!(bool)Call(null,"ShouldConstrainPhotoResize",true,true)!,"Ctrl in zen must resize freely");
@@ -335,6 +350,10 @@ internal static class Program
                     Check(Math.Abs(zenViewport.ActualWidth/zenViewport.ActualHeight-(double)zenPhoto.PixelWidth/zenPhoto.PixelHeight)<.015,"Entering zen did not fit image ratio");
                     Call(window,"SetZenMode",false);window.UpdateLayout();
                     Check(Math.Abs(window.ActualWidth-normalWidth)<2&&Math.Abs(window.ActualHeight-normalHeight)<2,"Zen resize changed normal window dimensions");
+                    window.Topmost=true;Call(window,"ResetViewerTopmost");
+                    Check(!window.Topmost&&!(bool)Type.GetProperty("ViewerPinned",Flags)!.GetValue(window)!,"Close reset retained topmost state");
+                    Call(window,"ResetViewerTopmost");
+                    Check(!window.Topmost,"Repeated close reset reactivated topmost");
                     // Explorer routing keeps zen workspaces intact and reuses an existing normal window.
                     var route=typeof(App).GetMethod("FindExternalImageTarget",Flags)!;
                     Set(window,"zenMode",false);
