@@ -228,7 +228,7 @@ public partial class MainWindow
         else try
         {
             string path = SaveCaptureFile(bitmap, CapturePreferences.CaptureFolder, timestamp);
-            OpenImage(path);
+            OpenImage(path, rememberSelection: false);
             if (!StringComparer.OrdinalIgnoreCase.Equals(CurrentGridImage, path))
             {
                 OpenCapture(bitmap);
@@ -257,7 +257,6 @@ public partial class MainWindow
         panTool = false;
         if (Width < 560 && WindowState == WindowState.Normal) Width = 760;
         ApplyWorkspaceLayout();
-        EnableInlineCrop();
     }
 
     private static string SaveCaptureFile(BitmapSource bitmap, string folder, DateTime timestamp)

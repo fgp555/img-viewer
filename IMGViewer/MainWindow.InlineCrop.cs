@@ -25,7 +25,7 @@ public partial class MainWindow
     private void PreviewGestureCrop()
     {
         UpdateInlineCropAdorners();
-        StatusText.Text="Ajusta el recorte · Enter acepta · Esc cancela.";
+        StatusText.Text = KeepCaptureCropFrame ? "Ajusta el recorte · Enter acepta · Esc restablece el marco." : "Ajusta el recorte · Enter acepta · Esc cancela.";
         Keyboard.Focus(this);
     }
     private BitmapSource? inlineCropBitmap;
@@ -35,6 +35,7 @@ public partial class MainWindow
     private System.Windows.Shapes.Path? inlineCropMask;
     private Rectangle? inlineCropOutline;
     private Border? inlineCropActions;
+    private Point? cropActionsPosition;
     private void CropButton_Click(object sender,RoutedEventArgs e)
     {
         if(inlineCropBitmap is null) EnableInlineCrop(); else CancelInlineCrop();
@@ -43,6 +44,7 @@ public partial class MainWindow
     {
         if(Photo.Source is not BitmapSource bitmap || IsFolderGridOpen) return;
         SetSlideShowPlaying(false);
+        cropActionsPosition=null;
         inlineCropBitmap=bitmap;
         inlineCropBounds=new Rect(0,0,bitmap.PixelWidth,bitmap.PixelHeight);
         inlineCropPending=false;
@@ -53,7 +55,7 @@ public partial class MainWindow
             InlineCropCanvas.Children.Add(inlineCropMask); InlineCropCanvas.Children.Add(inlineCropOutline);
             foreach(string edge in new[]{"nw","n","ne","e","se","s","sw","w"})
             {
-                var handle=new Thumb { Width=10,Height=10,Tag=edge,Cursor=edge is "n" or "s"?Cursors.SizeNS:edge is "w" or "e"?Cursors.SizeWE:edge is "nw" or "se"?Cursors.SizeNWSE:Cursors.SizeNESW, ToolTip="Arrastra para recortar · Enter acepta · Esc cancela", Focusable=true };
+                var handle=new Thumb { Width=10,Height=10,Tag=edge,Cursor=edge is "n" or "s"?Cursors.SizeNS:edge is "w" or "e"?Cursors.SizeWE:edge is "nw" or "se"?Cursors.SizeNWSE:Cursors.SizeNESW, ToolTip="Arrastra para recortar · Enter acepta", Focusable=true };
                 var border=new FrameworkElementFactory(typeof(Border));
                 border.SetValue(Border.BackgroundProperty,Brushes.White); border.SetValue(Border.BorderBrushProperty,Brushes.Black); border.SetValue(Border.BorderThicknessProperty,new Thickness(1));
                 handle.Template=new ControlTemplate(typeof(Thumb)) { VisualTree=border };
@@ -67,6 +69,19 @@ public partial class MainWindow
         if(inlineCropActions is null)
         {
             var buttons=new StackPanel {Orientation=Orientation.Horizontal};
+            var grip=new Thumb {Width=20,Height=32,Cursor=Cursors.SizeAll,ToolTip="Mover botones de recorte",Focusable=true};
+            System.Windows.Automation.AutomationProperties.SetName(grip,"Mover botones de recorte");
+            var gripVisual=new FrameworkElementFactory(typeof(TextBlock));
+            gripVisual.SetValue(TextBlock.TextProperty,"\uE784");
+            gripVisual.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"));
+            gripVisual.SetValue(TextBlock.ForegroundProperty,Brushes.LightGray);
+            gripVisual.SetValue(TextBlock.HorizontalAlignmentProperty,HorizontalAlignment.Center);
+            gripVisual.SetValue(TextBlock.VerticalAlignmentProperty,VerticalAlignment.Center);
+            grip.Template=new ControlTemplate(typeof(Thumb)){VisualTree=gripVisual};
+            grip.DragDelta+=(_,e)=>{MoveCropActions(e.HorizontalChange,e.VerticalChange);e.Handled=true;};
+            grip.DragStarted+=(_,_)=>Keyboard.Focus(this);
+            buttons.Children.Add(grip);
+
             Button Action(string glyph,string label,Action execute)
             {
                 var button=new Button {Style=(Style)FindResource("FloatingButton"),Width=32,Height=32,ToolTip=label,
@@ -75,7 +90,7 @@ public partial class MainWindow
                 button.Click+=(_,_)=>execute();buttons.Children.Add(button);return button;
             }
             Action("\uE73E","Aceptar recorte · Enter",ApplyInlineCrop);
-            Action("\uE711","Cancelar recorte · Esc",CancelInlineCrop);
+            Action("\uE711","Cancelar recorte",CancelInlineCrop);
             inlineCropActions=new Border {Background=new SolidColorBrush(Color.FromRgb(32,35,36)),BorderBrush=new SolidColorBrush(Color.FromRgb(62,62,62)),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(6),Padding=new Thickness(3),Child=buttons};
             Panel.SetZIndex(inlineCropActions,10);InlineCropCanvas.Children.Add(inlineCropActions);
         }
@@ -93,7 +108,7 @@ public partial class MainWindow
         }
         if(!inlineCropPending) return;
         UpdateInlineCropAdorners();
-        StatusText.Text="Ajusta el recorte · Enter acepta · Esc cancela.";
+        StatusText.Text = KeepCaptureCropFrame ? "Ajusta el recorte · Enter acepta · Esc restablece el marco." : "Ajusta el recorte · Enter acepta · Esc cancela.";
     }
 
     private Rect InlineCropViewBounds(Rect pixels)
@@ -134,11 +149,11 @@ public partial class MainWindow
         inlineCropOutline.Width=rect.Width; inlineCropOutline.Height=rect.Height;
         if(inlineCropActions is not null)
         {
-            const double width=72,height=40;
-            Canvas.SetLeft(inlineCropActions,Math.Clamp(rect.Right-width,0,Math.Max(0,PhotoViewport.ActualWidth-width)));
-            double y=rect.Bottom+10;
-            if(y+height>PhotoViewport.ActualHeight)y=rect.Top-height-10;
-            Canvas.SetTop(inlineCropActions,Math.Clamp(y,0,Math.Max(0,PhotoViewport.ActualHeight-height)));
+            const double width=92,height=40;
+            var position=cropActionsPosition??new Point(PhotoViewport.ActualWidth-width-12,PhotoViewport.ActualHeight-height-12);
+            position=ClampCropActions(position,PhotoViewport.ActualWidth,PhotoViewport.ActualHeight);
+            if(cropActionsPosition.HasValue)cropActionsPosition=position;
+            Canvas.SetLeft(inlineCropActions,position.X);Canvas.SetTop(inlineCropActions,position.Y);
         }
         foreach(var handle in inlineCropHandles)
         {
@@ -150,10 +165,34 @@ public partial class MainWindow
             Canvas.SetTop(handle,Math.Clamp(y-5,0,Math.Max(0,PhotoViewport.ActualHeight-10)));
         }
     }
+    private static Point ClampCropActions(Point position,double width,double height)=>new(
+        Math.Clamp(position.X,0,Math.Max(0,width-92)),Math.Clamp(position.Y,0,Math.Max(0,height-40)));
+    private void MoveCropActions(double dx,double dy)
+    {
+        if(inlineCropActions is null||inlineCropBitmap is null)return;
+        var origin=cropActionsPosition??new Point(Canvas.GetLeft(inlineCropActions),Canvas.GetTop(inlineCropActions));
+        cropActionsPosition=ClampCropActions(new Point(origin.X+dx,origin.Y+dy),PhotoViewport.ActualWidth,PhotoViewport.ActualHeight);
+        Canvas.SetLeft(inlineCropActions,cropActionsPosition.Value.X);Canvas.SetTop(inlineCropActions,cropActionsPosition.Value.Y);
+    }
+    private bool KeepCaptureCropFrame => historyView && !cloudView && activeCapture is not null;
+
     private bool HandleInlineCropKey(KeyEventArgs e)
     {
         if(inlineCropBitmap is null || IsFolderGridOpen || Keyboard.FocusedElement is TextBoxBase or ComboBox || MainMenu.IsKeyboardFocusWithin || Workspace.ContextMenu?.IsOpen==true) return false;
-        if(e.Key==Key.Escape) { e.Handled=true; CancelInlineCrop(); return true; }
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            if (KeepCaptureCropFrame)
+            {
+                var bitmap = inlineCropBitmap;
+                inlineCropBounds = new Rect(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
+                inlineCropPending = false;
+                UpdateInlineCropAdorners();
+                StatusText.Text = string.Empty;
+            }
+            else CancelInlineCrop();
+            return true;
+        }
         if(e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.None) { e.Handled=true; ApplyInlineCrop(); return true; }
         return false;
     }
@@ -170,7 +209,7 @@ public partial class MainWindow
     private void ApplyInlineCrop()
     {
         if(inlineCropBitmap is not { } bitmap) return;
-        if(!inlineCropPending) { CancelInlineCrop(); return; }
+        if(!inlineCropPending) { if (!KeepCaptureCropFrame) CancelInlineCrop(); return; }
         EndInlineText(true);
         int left=Math.Clamp((int)Math.Floor(inlineCropBounds.Left),0,bitmap.PixelWidth-1);
         int top=Math.Clamp((int)Math.Floor(inlineCropBounds.Top),0,bitmap.PixelHeight-1);
@@ -187,6 +226,7 @@ public partial class MainWindow
             // Bound retained image memory while allowing consecutive crops to be undone.
             if(cropUndo.Count>=10) {var recent=cropUndo.Take(9).Reverse().ToArray();cropUndo.Clear();foreach(var entry in recent)cropUndo.Push(entry);}
             cropUndo.Push(undo); UpdatePendingSaveIndicator(); RememberActiveCapture();
+            if (KeepCaptureCropFrame) EnableInlineCrop();
             StatusText.Text="Recorte aplicado · Ctrl + C copia · Ctrl + S guarda.";
         }
         catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.ExternalException)

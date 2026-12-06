@@ -13,6 +13,7 @@ public partial class App : Application
     private UpdateCoordinator? updates;
     internal UpdateCoordinator Updates => updates ??= new();
     private ViewerInstance? instance;
+    private Task restoreDrafts = Task.CompletedTask;
     private IdleCursor? idleCursor;
     private Forms.NotifyIcon? tray;
     private Forms.ContextMenuStrip? trayMenu;
@@ -60,8 +61,12 @@ public partial class App : Application
 
         var window = new MainWindow();
         MainWindow = window;
-        _ = window.RestoreCaptureDraftsAsync();
-        instance.Listen(path => Dispatcher.InvokeAsync(() => ShowViewer(path)));
+        restoreDrafts = window.RestoreCaptureDraftsAsync(preferLatest: string.IsNullOrEmpty(path));
+        instance.Listen(path => Dispatcher.InvokeAsync(() =>
+        {
+            if (path.Length == 0) ReopenViewer();
+            else ShowViewer(path);
+        }));
         if (!startInTray)
         {
             ShowViewer(path);
@@ -112,7 +117,7 @@ public partial class App : Application
         {
             if (e.Item is { } item) { item.ForeColor = trayMenu.ForeColor; item.Padding = new Forms.Padding(12, 7, 12, 7); }
         };
-        trayMenu.Items.Add("Abrir IMG Viewer", null, (_, _) => ShowViewer());
+        trayMenu.Items.Add("Abrir IMG Viewer", null, (_, _) => ReopenViewer());
         trayMenu.Items.Add("Capturar pantalla", null, (_, _) =>
         {
             // Let the native tray menu close before taking the desktop snapshot.
@@ -132,7 +137,7 @@ public partial class App : Application
         trayMenu.Items.Add("Acerca de IMG Viewer", null, (_, _) => Dispatcher.InvokeAsync(() =>
         {
             ShowViewer();
-            ViewerDialog.Show(window, "IMG Viewer\nVersión 2026.11.1\nVisor, capturas y marcación de imágenes.\nfrankgp.com/img-viewer", "Acerca de IMG Viewer");
+            ViewerPromotion.About(window);
         }));
         trayMenu.Items.Add(new Forms.ToolStripSeparator());
         trayMenu.Items.Add("Salir", null, (_, _) => ExitViewer());
@@ -144,7 +149,16 @@ public partial class App : Application
             ContextMenuStrip = trayMenu,
             Visible = true
         };
-        tray.DoubleClick += (_, _) => ShowViewer();
+        tray.DoubleClick += (_, _) => ReopenViewer();
+        tray.BalloonTipClicked += (_, _) => ReopenViewer();
+    }
+
+    private async void ReopenViewer()
+    {
+        await restoreDrafts;
+        if (exitRequested || MainWindow is not MainWindow window) return;
+        ShowViewer();
+        window.RestoreStartupSelection();
     }
 
     internal void ShowViewer(string path = "")
@@ -172,6 +186,16 @@ public partial class App : Application
         }
 
         window.Activate();
+    }
+
+    internal void OpenEmptyViewer()
+    {
+        if(exitRequested)return;
+        var sources=Windows.OfType<MainWindow>().ToArray();
+        var window=new MainWindow {IsAuxiliaryViewer=true};
+        window.ImportCaptureHistory(sources);
+        window.BindUpdates(Updates);
+        window.Show();window.Activate();window.Focus();
     }
 
     private MainWindow SelectExternalImageTarget(MainWindow primary)

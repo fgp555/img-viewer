@@ -537,8 +537,16 @@ public partial class MainWindow
         drawing.DrawGeometry(marker.Color, null, marker.Geometry);
     }
 
-    private double MarkerStroke(BitmapSource bitmap) =>
-        Math.Max(1, Math.Max(1, CurrentMarkerWidth * 0.16) * Math.Min(bitmap.Width, bitmap.Height) / 700);
+    internal static double AdaptiveArrowStroke(double imageWidth,double imageHeight,double length,double percent)
+    {
+        double side=Math.Min(imageWidth,imageHeight);
+        // Continuous, image-relative bounds avoid jumps and disproportionately thick long arrows.
+        double normal=Math.Clamp(side*.012+Math.Max(0,length)*.022,side*.016,side*.045);
+        return Math.Max(1,normal*Math.Clamp(percent,0,100)/60);
+    }
+    private double MarkerStroke(BitmapSource bitmap) => markerDrag is {Kind:MarkerKind.Arrow} arrow
+        ?AdaptiveArrowStroke(bitmap.Width,bitmap.Height,(markerEnd-arrow.Start).Length,CurrentMarkerWidth)
+        :Math.Max(1, Math.Max(1, CurrentMarkerWidth * 0.16) * Math.Min(bitmap.Width, bitmap.Height) / 700);
 
     private BitmapSource FlattenMarkers(BitmapSource bitmap)
     {

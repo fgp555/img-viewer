@@ -55,6 +55,42 @@ public partial class MainWindow
             if(currentCapture is not null)currentCapture.IsActive=true;
         }
     }
+    internal void ImportCaptureHistory(IEnumerable<MainWindow> sources)
+    {
+        var existing=captureHistory.Select(c=>c.DraftId).ToHashSet();
+        foreach(var source in sources)
+        {
+            source.RememberActiveCapture();
+            foreach(var capture in source.captureHistory)
+            {
+                if(!existing.Add(capture.DraftId))continue;
+                // Independent editor state; immutable bitmaps and marker records are shared.
+                InsertCaptureInHistory(new SessionCapture {DraftId=capture.DraftId,Created=capture.Created,Name=capture.Name,
+                    Photo=capture.Photo,Preview=capture.Preview,SavedPhoto=capture.SavedPhoto,RotationBase=capture.RotationBase,
+                    Rotation=capture.Rotation,PixelEdit=capture.PixelEdit,Marks=capture.Marks.ToList(),FilePath=capture.FilePath});
+            }
+        }
+        CaptureHistoryList.ItemsSource=captureHistory;
+    }
+    private void InsertCaptureInHistory(SessionCapture capture)
+    {
+        int index = 0;
+        while (index < captureHistory.Count && captureHistory[index].Created > capture.Created) index++;
+        captureHistory.Insert(index, capture);
+    }
+
+    private void RestoreCaptureSelection(SessionCapture capture)
+    {
+        ShowSessionCapture(capture, rememberSelection: false);
+        cloudView = false;
+        historyView = true;
+        galleryOpen = true;
+        UpdateHistoryView();
+        ApplyWorkspaceLayout();
+        CaptureHistoryList.SelectedItem = capture;
+        CaptureHistoryList.ScrollIntoView(capture);
+    }
+
     private bool switchingCapture;
     private bool historyView;
 
@@ -75,22 +111,26 @@ public partial class MainWindow
     {
         if (Photo.Source is not BitmapSource bitmap) return;
         activeCapture = new SessionCapture { Name = "Captura " + timestamp.ToString("HH:mm:ss"), Created=timestamp, Photo = bitmap, Preview = bitmap };
-        captureHistory.Insert(0, activeCapture);
+        InsertCaptureInHistory(activeCapture);
+        RememberStartupCapture(activeCapture);
         RememberActiveCapture();
         CaptureHistoryList.ItemsSource = captureHistory;
         cloudView=false;
         historyView = true;
         galleryOpen = true;
         UpdateHistoryView();
+        EnableInlineCrop();
     }
-    private void ShowSessionCapture(SessionCapture capture)
+    private void ShowSessionCapture(SessionCapture capture, bool rememberSelection = true)
     {
+        if (rememberSelection) RememberStartupCapture(capture);
         imageOpenVersion++;
         deferImageDetails = false;
         EndInlineText(true);
         bool same=ReferenceEquals(activeCapture,capture);
         if(same && Photo.Source is BitmapSource && EmptyState.Visibility==Visibility.Collapsed && !IsFolderGridOpen)
         {
+            if (inlineCropBitmap is null) EnableInlineCrop();
             RefreshMarkerOverlay();UpdateMetadataFooter();UpdatePendingSaveIndicator();return;
         }
         if(!same)RememberActiveCapture();
@@ -122,6 +162,7 @@ public partial class MainWindow
             UpdatePendingSaveIndicator(); UpdateMetadataFooter(); UpdateSlideShowAvailability();
         }
         finally { switchingCapture = false; }
+        EnableInlineCrop();
     }
     private void CaptureHistory_Click(object sender, RoutedEventArgs e)
     {
@@ -130,6 +171,15 @@ public partial class MainWindow
     private void RemoveCapture_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: SessionCapture capture }) return;
+        RemoveSessionCapture(capture);e.Handled=true;
+    }
+    private bool RemoveActiveSessionCapture()
+    {
+        if(activeCapture is not {} capture||IsFolderGridOpen)return false;
+        RemoveSessionCapture(capture);return true;
+    }
+    private void RemoveSessionCapture(SessionCapture capture)
+    {
         bool current = ReferenceEquals(activeCapture,capture);
         if(ReferenceEquals(widgetCapture,capture))captureWidget?.Close();
         DeleteCaptureDraft(capture);
@@ -140,7 +190,9 @@ public partial class MainWindow
             if (captureHistory.Count > 0) ShowSessionCapture(captureHistory[0]);
             else ClearHistoryCanvas();
         }
-        e.Handled = true;
+        if(captureHistory.Count==0)historyView=false;
+        UpdateHistoryView();
+        if(captureHistory.Count==0)RefreshGallery();
     }
     private void ClearCaptureHistory_Click(object sender, RoutedEventArgs e)
     {
@@ -156,6 +208,7 @@ public partial class MainWindow
         bool clearCanvas = activeCapture is not null;
         activeCapture = null; captureHistory.Clear();
         if (clearCanvas) ClearHistoryCanvas();
+        historyView=false;UpdateHistoryView();RefreshGallery();
     }
     private void ClearHistoryCanvas()
     {

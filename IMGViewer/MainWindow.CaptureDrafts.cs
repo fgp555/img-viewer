@@ -38,7 +38,6 @@ public partial class MainWindow
     private void PersistCaptureDraft(SessionCapture capture)
     {
         if(removedDrafts.Contains(capture.DraftId))return;
-        if(capture.FilePath is not null && !capture.PixelEdit && capture.Rotation==0 && capture.Marks.Count==0) {DeleteCaptureDraft(capture,false);return;}
         var snapshot=CreateCaptureDraftSnapshot(capture);
         QueueDraftOperation(()=>WriteCaptureDraft(CaptureDraftFolder,snapshot));
     }
@@ -64,10 +63,13 @@ public partial class MainWindow
                 {
                     using(var state=zip.CreateEntry("state.json").Open())JsonSerializer.Serialize(state,snapshot.Data);
                     void Image(string name,BitmapSource bitmap) {using var entry=zip.CreateEntry(name,CompressionLevel.NoCompression).Open();var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var buffer=new MemoryStream();encoder.Save(buffer);buffer.Position=0;buffer.CopyTo(entry);}
+                    if (snapshot.Data.FilePath is null || snapshot.Data.PixelEdit || snapshot.Data.Rotation != 0 || snapshot.Data.Marks.Length != 0)
+                    {
                     Image("photo.png",snapshot.Photo);Image("preview.png",snapshot.Preview);
                     if(snapshot.Saved is not null)Image("saved.png",snapshot.Saved);
                     if(snapshot.RotationBase is not null)Image("rotation.png",snapshot.RotationBase);
                     for(int i=0;i<snapshot.Patches.Length;i++)if(snapshot.Patches[i] is { } patch)Image($"patch-{i}.png",patch);
+                    }
                 }
                 file.Flush(true);
             }
@@ -82,6 +84,12 @@ public partial class MainWindow
         var data=JsonSerializer.Deserialize<DraftData>(state)??throw new InvalidDataException("Borrador vacío.");
         if(data.Version!=1 || Path.GetFileNameWithoutExtension(path)!=data.Id.ToString("N"))throw new InvalidDataException("Borrador no compatible.");
         BitmapSource Image(string name) {using var stream=(zip.GetEntry(name)??throw new InvalidDataException("Imagen ausente.")).Open();using var buffer=new MemoryStream();stream.CopyTo(buffer);buffer.Position=0;var image=BitmapFrame.Create(buffer,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);image.Freeze();return image;}
+        if (zip.GetEntry("photo.png") is null && data.FilePath is { } savedPath)
+        {
+            BitmapSource saved = ReadPhotoBitmap(savedPath);
+            return new SessionCapture { DraftId=data.Id, Created=data.Created, Name=data.Name, FilePath=savedPath,
+                Photo=saved, Preview=saved, SavedPhoto=saved, RotationBase=saved };
+        }
         var capture=new SessionCapture {DraftId=data.Id,Created=data.Created,Name=data.Name,FilePath=data.FilePath,Photo=Image("photo.png"),Preview=Image("preview.png"),SavedPhoto=data.HasSaved?Image("saved.png"):null,RotationBase=data.HasRotationBase?Image("rotation.png"):null,Rotation=data.Rotation,PixelEdit=data.PixelEdit};
         for(int i=0;i<data.Marks.Length;i++)
         {
@@ -97,7 +105,7 @@ public partial class MainWindow
         string path=Path.Combine(CaptureDraftFolder,capture.DraftId.ToString("N")+".draft");
         QueueDraftOperation(()=>File.Delete(path));
     }
-    internal async Task RestoreCaptureDraftsAsync()
+    internal async Task RestoreCaptureDraftsAsync(bool preferLatest=true)
     {
         int openingVersion=imageOpenVersion;
         var recovered=await Task.Run(()=> {
@@ -110,10 +118,10 @@ public partial class MainWindow
             return (captures,errors);
         });
         if(discardRecoveredDrafts || Dispatcher.HasShutdownStarted)return;
-        foreach(var capture in recovered.captures.OrderByDescending(c=>c.Created))
-            if(!removedDrafts.Contains(capture.DraftId) && !captureHistory.Any(c=>c.DraftId==capture.DraftId))captureHistory.Add(capture);
+        foreach(var capture in recovered.captures)
+            if(!removedDrafts.Contains(capture.DraftId) && !captureHistory.Any(c=>c.DraftId==capture.DraftId))InsertCaptureInHistory(capture);
         CaptureHistoryList.ItemsSource=captureHistory;
-        if(imageOpenVersion==openingVersion && Photo.Source is null && captureHistory.Count>0) {ShowSessionCapture(captureHistory[0]);historyView=true;galleryOpen=true;UpdateHistoryView();ApplyWorkspaceLayout();}
+        if(preferLatest && imageOpenVersion==openingVersion)RestoreStartupSelection();
         if(recovered.errors>0)StatusText.Text="Algunos borradores no pudieron recuperarse. Los archivos se conservaron.";
     }
     internal void FlushCaptureDrafts()

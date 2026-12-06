@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Reflection;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -49,12 +49,12 @@ public static class UpdateInstaller
     public static async Task Prepare(string job, UpdateManifest manifest, CancellationToken token)
     {
         if (!IsPublishedExecutable || !UsesExternalRuntime)
-            throw new InvalidOperationException("Para actualizar, abre el ejecutable de producciÃ³n publicado en la carpeta publish.");
+            throw new InvalidOperationException("Para actualizar, abre el ejecutable de producción publicado en la carpeta publish.");
         string target = Environment.ProcessPath!;
         // Check folder permissions without requesting elevation or closing the app.
         string probe = Path.Combine(Path.GetDirectoryName(target)!, ".imgviewer-write-" + Guid.NewGuid().ToString("N"));
         try { using (File.Create(probe)) { } }
-        catch (UnauthorizedAccessException) { throw new InvalidOperationException("La carpeta no permite reemplazar la aplicaciÃ³n. MuÃ©vela a una carpeta de tu usuario."); }
+        catch (UnauthorizedAccessException) { throw new InvalidOperationException("La carpeta no permite reemplazar la aplicación. Muévela a una carpeta de tu usuario."); }
         finally { if (File.Exists(probe)) File.Delete(probe); }
         await manifest.VerifyExecutable(Path.Combine(job, "download.exe"), token);
         using var parent = Process.GetCurrentProcess();
@@ -76,7 +76,7 @@ public static class UpdateInstaller
                 if (process.HasExited) break;
                 await Task.Delay(100, token);
             }
-            throw new InvalidOperationException("El actualizador no respondiÃ³. La aplicaciÃ³n permanece abierta.");
+            throw new InvalidOperationException("El actualizador no respondió. La aplicación permanece abierta.");
         }
         catch
         {
@@ -90,16 +90,16 @@ public static class UpdateInstaller
         string path = Path.GetFullPath(requestFile); string job = Path.GetDirectoryName(path)!;
         if (Path.GetFileName(path) != "request.json" || !string.Equals(Path.GetDirectoryName(job), JobsRoot, StringComparison.OrdinalIgnoreCase) ||
             !Guid.TryParseExact(Path.GetFileName(job), "N", out _) || !string.Equals(Environment.ProcessPath, Path.Combine(job, "updater.exe"), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Solicitud de actualizaciÃ³n no vÃ¡lida.");
-        var request = JsonSerializer.Deserialize<UpdateRequest>(await File.ReadAllTextAsync(path), Json) ?? throw new InvalidOperationException("Solicitud vacÃ­a.");
+            throw new InvalidOperationException("Solicitud de actualización no válida.");
+        var request = JsonSerializer.Deserialize<UpdateRequest>(await File.ReadAllTextAsync(path), Json) ?? throw new InvalidOperationException("Solicitud vacía.");
         _ = UpdateManifest.Parse(JsonSerializer.Serialize(request.Manifest, Json));
         if (DateTimeOffset.UtcNow - request.CreatedAt > TimeSpan.FromMinutes(10) || request.CreatedAt > DateTimeOffset.UtcNow.AddMinutes(1) ||
             !Path.IsPathFullyQualified(request.Target) || !string.Equals(Path.GetExtension(request.Target), ".exe", StringComparison.OrdinalIgnoreCase) ||
             Path.GetFullPath(request.Target).StartsWith(JobsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !request.Manifest.IsNewerThan(UpdateManifest.CurrentVersion))
-            throw new InvalidOperationException("La solicitud venciÃ³ o no corresponde a una versiÃ³n nueva.");
+            throw new InvalidOperationException("La solicitud venció o no corresponde a una versión nueva.");
         using var parent = Process.GetProcessById(request.ParentId);
         if (parent.StartTime.ToUniversalTime().Ticks != request.ParentStartedUtcTicks || !string.Equals(parent.MainModule?.FileName, request.Target, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("No se encontrÃ³ la aplicaciÃ³n que solicitÃ³ la actualizaciÃ³n.");
+            throw new InvalidOperationException("No se encontró la aplicación que solicitó la actualización.");
         string candidate = Path.Combine(job, "download.exe");
         await request.Manifest.VerifyExecutable(candidate, CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(job, "ready.txt"), request.Nonce);

@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -27,6 +27,8 @@ public partial class MainWindow
     private bool syncingGallery;
     private string? browsedFolder;
     private string? gallerySearchRoot;
+    private FileSystemWatcher? galleryWatcher;
+    private readonly System.Windows.Threading.DispatcherTimer galleryRefreshTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly System.Windows.Threading.DispatcherTimer gallerySearchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
     private void InitializeWorkspace()
@@ -42,13 +44,28 @@ public partial class MainWindow
         Loaded += (_, _) => UpdateMarkerColorChecks();
         Loaded += (_, _) => { ApplyWorkspaceLayout(); RefreshGallery(); };
         SizeChanged += (_, _) => ApplyWorkspaceLayout();
-        Closed += (_, _) => { gallerySearchTimer.Stop(); galleryLoad?.Cancel(); galleryLoad?.Dispose(); };
+        galleryRefreshTimer.Tick += (_, _) =>
+        {
+            galleryRefreshTimer.Stop();
+            gallerySignature = null;
+            RefreshGallery();
+        };
+        Closed += (_, _) =>
+        {
+            galleryRefreshTimer.Stop();
+            galleryWatcher?.Dispose();
+            galleryWatcher = null;
+            gallerySearchTimer.Stop();
+            galleryLoad?.Cancel();
+            galleryLoad?.Dispose();
+        };
     }
 
     private void ApplyWorkspaceLayout()
     {
         if (Workspace is null) return;
         bool hideChrome=zenMode || windowedMode.HasValue;
+        UpdatePhotoMargin();
         MainWindowFrame.BorderThickness = new Thickness(0);
         MainWindowFrame.CornerRadius = new CornerRadius(0);
         Workspace.Margin = new Thickness(0);
@@ -57,6 +74,8 @@ public partial class MainWindow
         TitleBar.Visibility = ActionBar.Visibility = hideChrome ? Visibility.Collapsed : Visibility.Visible;
         UpdateWindowCornerClip();
         ApplyCompactMode();
+        BackgroundToggleButton.Visibility=IsFolderGridOpen||ActualWidth<900?Visibility.Collapsed:Visibility.Visible;
+        BackgroundMenuItem.Visibility=IsFolderGridOpen?Visibility.Collapsed:Visibility.Visible;
         // Preserve the image's working space on compact windows, without losing panel preferences.
         bool showTools = !hideChrome && toolsOpen && ActualWidth >= 560;
         bool showGallery = !hideChrome && galleryOpen && ActualWidth >= (showTools ? 840 : 520);
@@ -79,12 +98,27 @@ public partial class MainWindow
         // The transparent background remains limited to the image canvas.
         Workspace.Background = zenMode ? Brushes.Transparent : (Brush)FindResource("ViewerBackground");
         ApplyCompactPanels();
+        UpdatePanelToggleButtons();
         UpdateCurveHandle();
         UpdateInlineCropAdorners();
         UpdatePastedImageAdorners();
         if (showGallery) RefreshGallery();
     }
 
+    private void UpdatePanelToggleButtons()
+    {
+        void Update(Button button,bool visible,string panel)
+        {
+            button.Tag=visible?"active":null;
+            string label=(visible?"Ocultar ":"Mostrar ")+panel;
+            button.ToolTip=label;
+            System.Windows.Automation.AutomationProperties.SetName(button,label);
+        }
+        foreach(var button in new[]{GalleryPanelToggle1,GalleryPanelToggle2})Update(button,GalleryPanel.Visibility==Visibility.Visible,"galería");
+        foreach(var button in new[]{ToolsPanelToggle1,ToolsPanelToggle2})Update(button,ToolsPanel.Visibility==Visibility.Visible,"marcación");
+    }
+
+    private void EmptyAuthor_Click(object sender,RoutedEventArgs e)=>ViewerPromotion.Open(ViewerPromotion.AuthorUrl);
     private void PersistPanels()
     {
         using var settings = Registry.CurrentUser.CreateSubKey(@"Software\IMGViewer");
@@ -140,6 +174,8 @@ public partial class MainWindow
 
     private void GalleryToggle_Click(object sender, RoutedEventArgs e)
     {
+        if(ActualWidth<640)
+        {compactGalleryOpen=!compactGalleryOpen;compactToolsOpen=false;SetZenMode(false);ApplyWorkspaceLayout();return;}
         galleryOpen = !galleryOpen;
         SetZenMode(false);
         ApplyWorkspaceLayout();
@@ -149,6 +185,8 @@ public partial class MainWindow
 
     private void ToolsToggle_Click(object sender, RoutedEventArgs e)
     {
+        if(ActualWidth<640)
+        {compactToolsOpen=!compactToolsOpen;compactGalleryOpen=false;SetZenMode(false);ApplyWorkspaceLayout();return;}
         toolsOpen = !toolsOpen;
         SetZenMode(false);
         ApplyWorkspaceLayout();
@@ -186,6 +224,12 @@ public partial class MainWindow
 
     private bool HandleWorkspaceKey(KeyEventArgs e)
     {
+        if(e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)
+        {
+            if(!e.IsRepeat && Application.Current is App viewerApp)viewerApp.OpenEmptyViewer();
+            e.Handled=true;return true;
+        }
+
         if(e.Key==Key.F11 && Keyboard.Modifiers==ModifierKeys.None)
         {
             if(!e.IsRepeat)ToggleFullScreen();
@@ -222,6 +266,8 @@ public partial class MainWindow
         {
             if(!e.IsRepeat)DeleteSelectedPastedImage();e.Handled=true;return true;
         }
+        if(e.Key==Key.Delete&&Keyboard.Modifiers==ModifierKeys.None&&activeCapture is not null&&!IsFolderGridOpen)
+        {if(!e.IsRepeat)RemoveActiveSessionCapture();e.Handled=true;return true;}
         if(e.Key==Key.V && Keyboard.Modifiers==ModifierKeys.Control)
         {
             e.Handled=true;if(!e.IsRepeat)PasteClipboardImage();return true;
@@ -266,6 +312,7 @@ public partial class MainWindow
         foreach (var item in parent.Items.OfType<MenuItem>())
         {
             string action = item.Tag as string ?? "";
+            if(action is "background" or "fullscreen" or "zen")item.Visibility=IsFolderGridOpen?Visibility.Collapsed:Visibility.Visible;
             bool image = Photo.Source is BitmapSource && !IsFolderGridOpen;
             item.IsEnabled = action switch
             {
@@ -312,6 +359,7 @@ public partial class MainWindow
             case "quickjpg": QuickConvertPhoto(".jpg"); break;
             case "copy": CopyWorkspaceImage(); break;
             case "paste": PasteClipboardImage(); break;
+            case "newwindow": if(Application.Current is App viewerApp)viewerApp.OpenEmptyViewer(); break;
             case "minimize": WindowState = WindowState.Minimized; break;
             case "normalmode": SetZenMode(false); break;
             case "close": Close(); break;
@@ -354,12 +402,15 @@ public partial class MainWindow
             case "inlinecrop": CropButton_Click(sender, e); break;
             case "crop": OpenCropEditor(sender, e); break;
             case "resize": if (IsFolderGridOpen) GridResize_Click(sender, e); else ResizeImageButton_Click(sender, e); break;
-            case "delete": if (IsFolderGridOpen) RecycleGridFiles(); else if (!DeleteSelectedPastedImage() && currentIndex >= 0) RecycleCurrentPhoto(); break;
+            case "delete": if (IsFolderGridOpen) RecycleGridFiles(); else if (!DeleteSelectedPastedImage() && !RemoveActiveSessionCapture() && currentIndex >= 0) RecycleCurrentPhoto(); break;
             case "background":
                 ToggleViewerBackground();
                 break;
             case "shortcuts": ShowActionButtons(); break;
-            case "about": ViewerDialog.Show(this, "IMG Viewer\nVersión 2026.11.1\nVisor, capturas y marcación de imágenes.\nfrankgp.com/img-viewer", "Acerca de IMG Viewer"); break;
+            case "about": ViewerPromotion.About(this); break;
+            case "shareapp": StatusText.Text=ViewerPromotion.CopyLink()?"Enlace de IMG Viewer copiado.":"No se pudo copiar el enlace. Inténtalo de nuevo."; break;
+            case "projects": ViewerPromotion.Open(ViewerPromotion.AuthorUrl); break;
+            case "feedback": ViewerPromotion.Open("mailto:fgp555@gmail.com?subject=IMG%20Viewer%20-%20Sugerencia"); break;
             case "website": Process.Start(new ProcessStartInfo("https://frankgp.com/img-viewer") { UseShellExecute = true }); break;
         }
         e.Handled = true;
@@ -508,11 +559,11 @@ public partial class MainWindow
         bool inGrid = IsFolderGridOpen;
         bool selected = inGrid && SelectedGridPaths().Length > 0 && !gridBatchInProgress;
         CopyPhotoButton.IsEnabled = inGrid ? selected : image;
-        DeletePhotoButton.IsEnabled = inGrid ? selected : image && (currentIndex >= 0 || HasSelectedEditableMarker);
-        DeletePhotoButton.ToolTip=HasSelectedEditableMarker?"Eliminar elemento · Supr":"Enviar imagen a la Papelera · Supr";
+        DeletePhotoButton.IsEnabled = inGrid ? selected : image && (currentIndex >= 0 || HasSelectedEditableMarker || activeCapture is not null);
+        DeletePhotoButton.ToolTip=HasSelectedEditableMarker?"Eliminar elemento · Supr":activeCapture is not null?"Quitar captura y eliminar su borrador · Supr":"Enviar imagen a la Papelera · Supr";
         SavePendingButton.IsEnabled = image && !inGrid;
-        SavePendingButton.Foreground = HasPendingChanges || HasUnsavedCapture ? Brushes.Orange : Brushes.LightGray;
-        SavePendingButton.ToolTip = HasPendingChanges || HasUnsavedCapture ? "Cambios sin guardar · Ctrl + S" : "Guardar · Ctrl + S";
+        SavePendingButton.Foreground = CurrentSaveStatusBrush;
+        SavePendingButton.ToolTip = HasPendingChanges ? "Imagen modificada · Cambios sin guardar · Ctrl + S" : HasUnsavedCapture ? "Imagen nueva sin guardar · Ctrl + S" : "Guardar · Ctrl + S";
     }
 
     private void UpdateCaptionIcon()
@@ -532,7 +583,12 @@ public partial class MainWindow
         gallerySearchTimer.Start();
     }
 
-    private static GalleryPhoto[] FindGalleryPhotos(string folder, string query, CancellationToken token)
+    private void GallerySort_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded) RefreshGallery();
+    }
+
+    private static GalleryPhoto[] FindGalleryPhotos(string folder, string query, int sortIndex, CancellationToken token)
     {
         var result = new List<GalleryPhoto>();
         var pending = new Stack<string>();
@@ -568,7 +624,17 @@ public partial class MainWindow
             }
         }
         token.ThrowIfCancellationRequested();
-        return result.OrderBy(item => Path.GetRelativePath(folder, item.Path), StringComparer.OrdinalIgnoreCase).ToArray();
+        var comparer = StringComparer.CurrentCultureIgnoreCase;
+        var ordered = sortIndex switch
+        {
+            1 => result.OrderByDescending(item => item.Name, comparer),
+            2 => result.OrderBy(item => File.GetLastWriteTimeUtc(item.Path)),
+            3 => result.OrderByDescending(item => File.GetLastWriteTimeUtc(item.Path)),
+            4 => result.OrderBy(item => item.Format, comparer).ThenBy(item => item.Name, comparer),
+            5 => result.OrderByDescending(item => item.Format, comparer).ThenBy(item => item.Name, comparer),
+            _ => result.OrderBy(item => item.Name, comparer)
+        };
+        return ordered.ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private sealed class GalleryPhoto(string path) : System.ComponentModel.INotifyPropertyChanged
@@ -581,6 +647,47 @@ public partial class MainWindow
         public string Format => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
     }
 
+    private void WatchGalleryFolder(string folder, bool recursive)
+    {
+        if (galleryWatcher is { } existing &&
+            StringComparer.OrdinalIgnoreCase.Equals(existing.Path, folder) &&
+            existing.IncludeSubdirectories == recursive)
+            return;
+
+        galleryWatcher?.Dispose();
+        galleryWatcher = null;
+        galleryRefreshTimer.Stop();
+
+        if (!Directory.Exists(folder)) return;
+        var watcher = new FileSystemWatcher();
+        try
+        {
+            watcher.Path = folder;
+            watcher.IncludeSubdirectories = recursive;
+            watcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName;
+            watcher.Created += (_, _) => QueueGalleryRefresh(watcher);
+            watcher.Deleted += (_, _) => QueueGalleryRefresh(watcher);
+            watcher.Renamed += (_, _) => QueueGalleryRefresh(watcher);
+            watcher.Error += (_, _) => QueueGalleryRefresh(watcher);
+            watcher.EnableRaisingEvents = true;
+            galleryWatcher = watcher;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            watcher.Dispose();
+        }
+    }
+
+    private void QueueGalleryRefresh(FileSystemWatcher watcher)
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (galleryWatcher != watcher) return;
+            galleryRefreshTimer.Stop();
+            galleryRefreshTimer.Start();
+        });
+    }
+
     private async void RefreshGallery(bool force = false)
     {
         if (cloudView || deferImageDetails || GalleryList is null || !galleryOpen || !IsLoaded) return;
@@ -591,7 +698,9 @@ public partial class MainWindow
         UpdateGalleryFolderPicker(folder);
         string query = GallerySearch.Text.Trim();
         if (query.Length > 0 && !string.IsNullOrWhiteSpace(gallerySearchRoot)) folder = gallerySearchRoot;
-        string signature = folder + "|" + query;
+        WatchGalleryFolder(folder, query.Length > 0);
+        int sortIndex = GallerySortPicker.SelectedIndex;
+        string signature = folder + "|" + query + "|" + sortIndex;
         if (!force && gallerySignature == signature && GalleryList.ItemsSource is GalleryPhoto[] existing &&
             (current is null || existing.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Path, current))))
         {
@@ -614,7 +723,7 @@ public partial class MainWindow
         GalleryMessage.Text = "Cargando…";
         try
         {
-            var photos = await Task.Run(() => FindGalleryPhotos(folder, query, token), token);
+            var photos = await Task.Run(() => FindGalleryPhotos(folder, query, sortIndex, token), token);
             if (token.IsCancellationRequested) return;
             current = CurrentGridImage;
             syncingGallery = true;
@@ -630,7 +739,9 @@ public partial class MainWindow
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (!token.IsCancellationRequested) GalleryMessage.Text = "No se pudo abrir la carpeta.";
+            if (token.IsCancellationRequested) return;
+            GalleryList.ItemsSource = null;
+            GalleryMessage.Text = "No se pudo abrir la carpeta.";
         }
     }
 
@@ -670,7 +781,6 @@ public partial class MainWindow
                 if (!token.IsCancellationRequested && ReferenceEquals(image.Tag, lifetime))
                 {
                     image.Source = bitmap;
-                    if (image.Parent is Grid card) UpdateGalleryCard(card);
                 }
             }
             finally { thumbnailSlots.Release(); }

@@ -412,6 +412,9 @@ public partial class MainWindow : Window
     private void UpdateViewerToolbar()
     {
         bool inGrid = IsFolderGridOpen;
+        ApplyCompactMode();
+        BackgroundToggleButton.Visibility=inGrid||ActualWidth<900?Visibility.Collapsed:Visibility.Visible;
+        BackgroundMenuItem.Visibility=inGrid?Visibility.Collapsed:Visibility.Visible;
         if (GridFooter is not null) GridFooter.Visibility = !zenMode && inGrid ? Visibility.Visible : Visibility.Collapsed;
         ViewModeIcon.Text = inGrid ? "\uE8B9" : "\uF0E2";
         UpdateToolbarActions();
@@ -460,7 +463,7 @@ public partial class MainWindow : Window
         OpenImage(path);
     }
 
-    internal void OpenImage(string path, bool resetMarkup = true)
+    internal void OpenImage(string path, bool resetMarkup = true, bool rememberSelection = true)
     {
         if (!IsSupportedImage(path))
         {
@@ -484,10 +487,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        CompletePhotoOpen(path, resetMarkup, GetFolderImages(path));
+        CompletePhotoOpen(path, resetMarkup, GetFolderImages(path), rememberSelection);
     }
 
-    private void CompletePhotoOpen(string path, bool resetMarkup, string[] images)
+    private void CompletePhotoOpen(string path, bool resetMarkup, string[] images, bool rememberSelection = true)
     {
         // Local file openings share this completion path (Explorer, dialog, drop and gallery).
         // Capture-history navigation uses ShowSessionCapture and keeps its own tab.
@@ -507,13 +510,28 @@ public partial class MainWindow : Window
         currentIndex = Array.FindIndex(folderImages, file =>
             StringComparer.OrdinalIgnoreCase.Equals(file, path));
         CloseFolderGrid();
-        ShowPosition();
+        ShowPosition(rememberSelection);
         SetSlideShowPlaying(false);
         UpdateSlideShowAvailability();
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (GallerySearch?.IsKeyboardFocusWithin == true)
+        {
+            if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                if (GallerySearch.Text.Length > 0)
+                {
+                    GallerySearch.Clear();
+                    gallerySearchTimer.Stop();
+                    RefreshGallery(true);
+                }
+            }
+            return;
+        }
+
         UpdatePastedHitTesting();
         if(HandlePastedImageDragKey(e))return;
         if (e.Key == Key.Escape && markerDrag is { Kind: MarkerKind.Crop })
@@ -799,6 +817,9 @@ public partial class MainWindow : Window
         }
 
         UpdateSlideShowAvailability();
+        // Reload after the final navigation index is known, so selection and reveal
+        // target the replacement image rather than the deleted item's old index.
+        RefreshGallery(true);
     }
 
     private void ShowRecycleNotice() => UpdateToolbarActions();
@@ -972,6 +993,7 @@ public partial class MainWindow : Window
     {
         InvalidateRedoBranch();
         ScheduleCaptureDraftSave();
+        UpdateCaptureDestination();
         UpdateToolbarActions();
     }
 
@@ -1134,8 +1156,14 @@ public partial class MainWindow : Window
         SetPhotoPan(0, 0);
     }
 
+    private void UpdatePhotoMargin()
+    {
+        Photo.Margin = coverPhoto || zenMode || windowedMode.HasValue ? new Thickness(0) : new Thickness(24);
+    }
+
     private void UpdatePhotoZoom()
     {
+        UpdatePhotoMargin();
         double fitScale = 1;
         if (coverPhoto && Photo.Source is { Width: > 0, Height: > 0 } image &&
             PhotoViewport.ActualWidth > 0 && PhotoViewport.ActualHeight > 0)
@@ -1192,9 +1220,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (currentIndex >= 0)
+        int direction = -Math.Sign(e.Delta);
+        if (historyView && !cloudView && captureHistory.Count > 0)
         {
-            Navigate(-Math.Sign(e.Delta));
+            int current = activeCapture is null ? -1 : captureHistory.IndexOf(activeCapture);
+            int next = current < 0 ? 0 : current + direction;
+            if (next >= 0 && next < captureHistory.Count &&
+                (current >= 0 || ConfirmWorkspaceNavigation()))
+            {
+                var capture = captureHistory[next];
+                ShowSessionCapture(capture);
+                CaptureHistoryList.SelectedItem = capture;
+                CaptureHistoryList.ScrollIntoView(capture);
+            }
+        }
+        else if (currentIndex >= 0)
+        {
+            Navigate(direction);
         }
     }
 
@@ -1298,8 +1340,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowPosition()
+    private void ShowPosition(bool rememberSelection = true)
     {
+        if (rememberSelection && activeCapture is null && CurrentGridImage is { } path)
+            RememberStartupImage(path);
         StatusText.Text = string.Empty;
         UpdateMetadataFooter();
     }

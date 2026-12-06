@@ -9,15 +9,16 @@ public partial class MainWindow
     private void ShowCaptureWidget(BitmapSource bitmap, DateTime timestamp, Point captureOrigin)
     {
         var capture = new SessionCapture { Name="Captura "+timestamp.ToString("HH:mm:ss"), Created=timestamp, Photo=bitmap, Preview=bitmap, SavedPhoto=bitmap, RotationBase=bitmap };
-        captureHistory.Insert(0,capture);
+        InsertCaptureInHistory(capture);
         PersistCaptureDraft(capture);
+        RememberStartupCapture(capture);
         CaptureHistoryList.ItemsSource=captureHistory;
         string SaveCapture()
         {
             if(capture.FilePath is { } saved && File.Exists(saved)) return saved;
             string path=SaveCaptureFile(capture.Preview,CapturePreferences.CaptureFolder,timestamp);
             capture.FilePath=path;
-            DeleteCaptureDraft(capture,false);
+            PersistCaptureDraft(capture);
             if(ReferenceEquals(activeCapture,capture)) { folderImages=[path];currentIndex=0;captureExportPath=path;UpdateMetadataFooter(); }
             return path;
         }
@@ -33,7 +34,7 @@ public partial class MainWindow
             cloudView=false;historyView=true;galleryOpen=true;UpdateHistoryView();
             viewerBackgroundMode=0;UpdateBackgroundToggle();
             PhotoViewport.Background=(System.Windows.Media.Brush)FindResource("ViewerBackground");
-            SetZenMode(false);toolsOpen=true;ArrowTool.IsChecked=true;ApplyWorkspaceLayout();EnableInlineCrop();
+            SetZenMode(false);toolsOpen=true;ArrowTool.IsChecked=true;ApplyWorkspaceLayout();
             if(Application.Current is App app) app.ShowViewer(); else { Show();Activate(); }
         }, autoError, captureOrigin);
         var widget=captureWidget;

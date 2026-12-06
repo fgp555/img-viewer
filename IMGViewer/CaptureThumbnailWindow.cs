@@ -14,7 +14,9 @@ internal sealed class CaptureThumbnailWindow : Window
     private readonly Stopwatch elapsed=Stopwatch.StartNew();
     private readonly Point captureOrigin;
     private readonly bool onPrimaryMonitor=CapturePreferences.ThumbnailOnPrimaryMonitor;
-    private readonly int duration=CapturePreferences.ThumbnailSeconds;
+    private readonly double duration=CapturePreferences.ThumbnailSeconds / 2.0;
+    private bool actionCompleted;
+    private void CloseAfterAction() {actionCompleted=true;elapsed.Restart();}
     internal CaptureThumbnailWindow(BitmapSource bitmap,Func<string> save,Action open,string? error,Point captureOrigin)
     {
         this.captureOrigin=captureOrigin;
@@ -55,10 +57,10 @@ internal sealed class CaptureThumbnailWindow : Window
         void Add(string icon,string label,Action action)
         {
             var button=new Button {Style=actionStyle,Width=32,Height=32,Margin=new Thickness(2,0,2,0),Background=Brushes.Transparent,Foreground=Brushes.White,ToolTip=label,
-                Content=new TextBlock {Text=icon,Width=20,Height=20,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center,FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),FontSize=16,Foreground=Brushes.White}};
+                Content=new TextBlock {Text=icon,Width=20,Height=20,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center,FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),FontSize=16,Foreground=Brushes.White,RenderTransform=new TranslateTransform(0,1.5)}};
             System.Windows.Automation.AutomationProperties.SetName(button,label);
             button.Click+=(_,_)=>{
-                try {action();}
+                try {action();CloseAfterAction();}
                 catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ExternalException or InvalidOperationException or ArgumentException or NotSupportedException or System.ComponentModel.Win32Exception)
                 {
                     button.ToolTip="No se pudo completar la acción. Inténtalo de nuevo.";
@@ -66,22 +68,22 @@ internal sealed class CaptureThumbnailWindow : Window
                     var dismiss=new DispatcherTimer {Interval=TimeSpan.FromSeconds(5)};
                     dismiss.Tick+=(_,_)=>{feedback.IsOpen=false;dismiss.Stop();};dismiss.Start();
                 }
-                elapsed.Restart();if(IsMouseOver)elapsed.Stop();
+                if(!actionCompleted){elapsed.Restart();if(IsMouseOver)elapsed.Stop();}
             };
             actions.Children.Add(button);
         }
         Add("\uE8C8","Copiar imagen",()=>Clipboard.SetImage(bitmap));
         Add("\uE71B","Guardar y copiar ruta local",()=>Clipboard.SetText(save()));
         Add("\uE74E","Guardar captura",()=>save());
-        Add("\uE711","Cerrar miniatura (conservar historial)",Close);
+        Add("\uE711","Cerrar miniatura (conservar historial)",()=>{});
         var menu=new ContextMenu();
         var folderItem=new MenuItem {Header="Guardar y abrir carpeta"};
         folderItem.Click+=(_,_)=>{
-            try {string path=save();var start=new ProcessStartInfo("explorer.exe") {UseShellExecute=true};start.ArgumentList.Add("/select,"+path);Process.Start(start);}
+            try {string path=save();var start=new ProcessStartInfo("explorer.exe") {UseShellExecute=true};start.ArgumentList.Add("/select,"+path);Process.Start(start);CloseAfterAction();}
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) {folderItem.ToolTip="No se pudo abrir la carpeta.";}
         };
         menu.Items.Add(folderItem);imageButton.ContextMenu=menu;
-        menu.Opened+=(_,_)=>elapsed.Stop();menu.Closed+=(_,_)=>{if(!IsMouseOver)elapsed.Start();};
+        menu.Opened+=(_,_)=>{if(!actionCompleted)elapsed.Stop();};menu.Closed+=(_,_)=>{if(actionCompleted||!IsMouseOver)elapsed.Start();};
         var toolbar=new Border {BorderBrush=new SolidColorBrush(Color.FromRgb(52,56,57)),BorderThickness=new Thickness(0,0,0,1),Child=actions};
         panel.Children.Add(toolbar);Grid.SetRow(imageButton,1);panel.Children.Add(imageButton);Content=panel;
         if(error is not null) imageButton.ToolTip=error;
@@ -93,8 +95,8 @@ internal sealed class CaptureThumbnailWindow : Window
         Loaded+=(_,_)=>PlaceAtPreferredMonitor();
         ContentRendered+=(_,_)=>{PlaceAtPreferredMonitor();elapsed.Restart();};
         DpiChanged+=(_,_)=>Dispatcher.InvokeAsync(PlaceAtPreferredMonitor,DispatcherPriority.Loaded);
-        MouseEnter+=(_,_)=>elapsed.Stop();MouseLeave+=(_,_)=>elapsed.Start();
-        timer.Tick+=(_,_)=>{if(elapsed.Elapsed.TotalSeconds>=duration)Close();};timer.Start();
+        MouseEnter+=(_,_)=>{if(!actionCompleted)elapsed.Stop();};MouseLeave+=(_,_)=>elapsed.Start();
+        timer.Tick+=(_,_)=>{if(elapsed.Elapsed.TotalSeconds>=(actionCompleted?1:duration))Close();};timer.Start();
         Closed+=(_,_)=>timer.Stop();
     }
     private void PlaceAtPreferredMonitor()

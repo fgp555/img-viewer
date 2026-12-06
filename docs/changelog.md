@@ -1045,3 +1045,91 @@ Añadir cada cambio visible para el usuario con su fecha, el comportamiento y el
 - La selección automática prioriza regiones de contenido amplias y la ventana antes que barras estrechas o controles pequeños. La rueda mantiene el acceso a esos controles.
 - Solo se consideran las regiones de la primera ventana visible bajo el cursor, respetando el orden de superposición; los candidatos fuera de sus límites se descartan.
 - El arrastre manual conserva su rectángulo exacto. Clasificación local de candidatos existentes, sin nuevas librerías ni reconocimiento de imágenes.
+
+## Grosor adaptativo de flechas — 2 de diciembre de 2026
+
+- Las flechas nuevas combinan las dimensiones de la imagen y la longitud dibujada para calcular un grosor inicial más visible, con límites proporcionales. La cabeza mantiene su proporción con el cuerpo.
+- El slider ajusta la intensidad del grosor adaptativo. Editar los extremos conserva el grosor elegido y no modifica las flechas existentes automáticamente. Las otras herramientas mantienen sus grosores.
+- Cálculo aritmético local, sin dependencias nuevas.
+
+### Nueva ventana vacía
+
+- Icono Nueva ventana en la barra y opción en Archivo para abrir un visor normal vacío, listo para pegar una imagen con Ctrl + V. La ventana actual conserva su contenido.
+- Comparte proceso y servicios con las otras ventanas, sin nuevas librerías.
+
+- **Ctrl + N** abre una ventana vacía normal. La ventana nueva incluye el historial de capturas de las ventanas abiertas sin abrir una captura automáticamente; pegar con Ctrl + V añade una entrada y conserva las anteriores. Comparte bitmaps inmutables para evitar duplicar su memoria.
+
+## Miniatura de captura — 3 de diciembre de 2026
+
+- Duración reducida a la mitad del tiempo configurado (8 segundos pasa a 4).
+- Tras copiar, guardar, copiar ruta, abrir carpeta o pulsar cerrar, la miniatura se cierra al cabo de un segundo, incluso con el cursor encima. Si falla una acción, permanece para reintentar. Abrir la captura sigue cerrando la miniatura inmediatamente.
+
+## Inicio con la última captura — 6 de diciembre de 2026
+
+- Abrir IMG Viewer sin archivo selecciona y muestra la captura más reciente en la pestaña Capturas, incluida la recuperación de borradores. Sin historial conserva la vista habitual.
+- Abrir un archivo explícito mantiene su prioridad frente a la recuperación asíncrona. Ctrl + N sigue dejando un lienzo vacío.
+
+- Cámara colocada después de Marcación, con fondo verde y estados hover/pulsado como acción principal, también en la barra compacta.
+
+- Ajuste óptico vertical de 1,5 DIP en la cámara del botón principal, también en la barra compacta.
+
+- Centrado óptico vertical uniforme de los iconos de la miniatura de captura (1,5 DIP hacia abajo).
+
+### Barra de recorte desplazable
+
+- Zona de agarre para arrastrar aceptar/cancelar sin tapar información de la imagen. La posición se conserva durante el recorte y se limita al visor al redimensionar. Un nuevo recorte vuelve a su posición automática. Enter y Esc mantienen su función.
+
+- La barra de aceptar/cancelar recorte inicia siempre abajo a la derecha del visor, con margen de 12 DIP; sigue siendo desplazable.
+
+### Opciones de zoom en el footer
+
+- Pulsar el porcentaje existente abre un menú compacto hacia arriba: Ajustar al visor, Rellenar visor, 25 %, 50 %, 75 %, 100 %, 150 % y 200 %. Marca la opción activa.
+- Sin añadir controles visibles al footer; los porcentajes cambian únicamente la imagen, también en zen. Los atajos Alt mantienen su comportamiento.
+
+### Colores del estado de guardado
+
+- Verde para imágenes nuevas sin guardar, amarillo para imágenes con ediciones pendientes y neutro para imágenes guardadas sin cambios. Icono Guardar y footer comparten el estado; el tooltip de Guardar diferencia nueva y modificada.
+
+- Botón flotante de captura con fondo visualmente transparente y cámara visible; el fondo se vuelve sólido al pasar el cursor. Mantiene el área completa de clic y arrastre, sin borde nativo permanente.
+
+- Galería y Marcación muestran fondo gris e icono blanco mientras sus paneles estén visibles. Estado sincronizado en barras normal y compacta, con tooltips Mostrar/Ocultar y respuesta hover/pulsado.
+
+### Autoría y recomendación voluntaria
+
+- Acerca de muestra versión real, autoría enlazada a Frank GP, acceso a más proyectos y copia del enlace para compartir. También desde la bandeja.
+- Firma discreta en la pantalla vacía; Ayuda incluye Compartir IMG Viewer, Más apps de Frank GP y Enviar sugerencia (abre el correo, sin enviar automáticamente).
+- Tarjeta de recomendación al final de Configuración > Acerca de. Sin anuncios emergentes, marcas de agua ni conexiones automáticas.
+
+- Autoría presentada como «Creado por Frank GP», sin usar «gratuita» ni «Gratis» en la firma o Acerca de.
+
+- Al entrar en modo compacto (menos de 640 DIP), ambos paneles laterales se ocultan automáticamente. Pueden abrirse manualmente, uno a la vez, sin alterar las preferencias del modo amplio; al ampliar se recuperan esas preferencias.
+
+- Enlace de autor en Acerca de con azul suave #75BFFF, sin subrayado permanente; hover y foco de teclado usan #A6D7FF y subrayado.
+
+- Corregida la codificación de acentos y puntos suspensivos en los mensajes de actualización, incluida «Ya tienes la última versión disponible».
+
+- Los botones Galería/Marcación distinguen el foco de teclado (borde fino) del estado activo (fondo gris). Al cerrar un panel, el foco ya no deja un fondo que parece activado.
+
+- Fondo del botón flotante al 65 % de opacidad para conservar contraste sobre fondos claros; hover sigue sólido.
+
+- El fondo translúcido se limita a la superficie redondeada del botón flotante; las esquinas exteriores son transparentes.
+
+- Sin capturas, la galería selecciona Carpeta automáticamente: al iniciar, quitar la última captura o limpiar el historial.
+
+- Corregido el acceso manual a Capturas cuando el historial está vacío. El cambio automático a Carpeta solo se aplica al inicio o al vaciar el historial.
+
+- Después de enviar imágenes a la Papelera, la galería se actualiza con la selección final y desplaza la miniatura de la imagen mostrada hasta hacerla visible.
+
+- Supr y el botón Eliminar permiten quitar la captura activa del historial y su borrador, igual que ×. Conservan los archivos exportados y dan prioridad a eliminar un elemento seleccionado o editar texto.
+
+- Menú Ayuda simplificado a Atajos de teclado y Acerca de IMG Viewer.
+
+- Nueva ventana permanece solo en Archivo y Ctrl + N. Abrir imagen usa el icono estándar OpenFolderHorizontal (ED25) para distinguirlo de crear un archivo.
+
+- Corregido el glifo de Abrir imagen: OpenFolderHorizontal (ED25), carpeta abierta sin flecha superpuesta.
+
+- En modo grid se oculta la opción cuadrícula/fondo sólido y T no modifica el fondo del visor. La opción vuelve en modo imagen.
+
+- Pantalla completa y Modo zen también se ocultan en la barra y menús del modo grid.
+
+- Al salir de grid se restaura inmediatamente la visibilidad de las opciones del visor, sin esperar a redimensionar la ventana.

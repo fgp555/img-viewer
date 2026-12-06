@@ -22,14 +22,16 @@ internal sealed class FloatingCaptureButtonWindow:Window
         this.capture=capture;this.remember=remember;desired=savedPosition;
         Title="IMG Viewer · Captura flotante";Width=Height=Side;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;
         ShowActivated=false;ShowInTaskbar=false;Topmost=true;WindowStartupLocation=WindowStartupLocation.Manual;
-        Background=new SolidColorBrush(Color.FromRgb(32,35,36));
-        camera=new Button {Padding=new Thickness(0),Background=Background,Foreground=Brushes.White,BorderThickness=new Thickness(0),Cursor=Cursors.Hand,
+        AllowsTransparency=true;
+        // Translucent dark surface keeps the camera legible on light and dark desktops.
+        Background=Brushes.Transparent;
+        camera=new Button {Padding=new Thickness(0),Background=new SolidColorBrush(Color.FromArgb(166,32,35,36)),Foreground=Brushes.White,BorderThickness=new Thickness(0),Cursor=Cursors.Hand,
             ToolTip="Capturar pantalla · Arrastra para mover · Clic derecho para más opciones",
             Content=new TextBlock {Text="\uE722",FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),FontSize=20,Foreground=Brushes.White,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
         camera.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
           <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
             <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#383C3D"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#A5CFFF"/><Setter TargetName="Surface" Property="BorderThickness" Value="1"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers>
+            <ControlTemplate.Triggers><Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="#484C4D"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#383C3D"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#A5CFFF"/><Setter TargetName="Surface" Property="BorderThickness" Value="1"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers>
           </ControlTemplate>
           """);
         System.Windows.Automation.AutomationProperties.SetName(camera,"Capturar pantalla");
@@ -45,7 +47,7 @@ internal sealed class FloatingCaptureButtonWindow:Window
         SourceInitialized+=(_,_)=>{
             nint handle=new WindowInteropHelper(this).Handle;
             SetWindowLong(handle,-20,GetWindowLong(handle,-20)|0x08000000|0x80);
-            int dark=1,corners=2,border=0x003B3835;
+            int dark=1,corners=1,border=unchecked((int)0xFFFFFFFE);
             DwmSetWindowAttribute(handle,20,ref dark,4);DwmSetWindowAttribute(handle,33,ref corners,4);DwmSetWindowAttribute(handle,34,ref border,4);
         };
         Loaded+=(_,_)=>Place();

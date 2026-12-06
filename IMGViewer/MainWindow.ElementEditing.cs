@@ -96,7 +96,9 @@ public partial class MainWindow
             case "width":
                 if(def is null)return;
                 var bitmap=(System.Windows.Media.Imaging.BitmapSource)Photo.Source;
-                mark=mark with {Width=Math.Max(1,Math.Max(1,value*.16)*Math.Min(bitmap.Width,bitmap.Height)/700)};break;
+                mark=mark with {Width=def.Kind==MarkerKind.Arrow
+                    ?AdaptiveArrowStroke(bitmap.Width,bitmap.Height,(ElementPoint(def,def.End)-ElementPoint(def,def.Start)).Length,value)
+                    :Math.Max(1,Math.Max(1,value*.16)*Math.Min(bitmap.Width,bitmap.Height)/700)};break;
             case "shadow":mark=mark with {ShadowIntensity=value/100};break;
             case "contrast":mark=mark with {Contrast=value!=0};break;
             case "fontsize":if(def?.Kind!=MarkerKind.Text)return;mark=mark with {Definition=def with {FontSize=value/def.ScaleY}};break;
@@ -127,7 +129,9 @@ public partial class MainWindow
             UpdateMarkerColorChecks();
             if(def is not null)markerWidthTool=def.Kind;
             var bitmap=(System.Windows.Media.Imaging.BitmapSource)Photo.Source;
-            MarkerWidthSlider.Value=Math.Clamp(mark.Width*700/Math.Min(bitmap.Width,bitmap.Height)/.16,0,100);
+            MarkerWidthSlider.Value=def?.Kind==MarkerKind.Arrow
+                ?Math.Clamp(mark.Width*60/AdaptiveArrowStroke(bitmap.Width,bitmap.Height,(ElementPoint(def,def.End)-ElementPoint(def,def.Start)).Length,60),0,100)
+                :Math.Clamp(mark.Width*700/Math.Min(bitmap.Width,bitmap.Height)/.16,0,100);
             MarkerWidthSlider.IsEnabled=def is not null&&def.Kind!=MarkerKind.Text;
             MarkerStylePicker.SelectedIndex=mark.Contrast?1:0;ArrowShadowSlider.Value=mark.ShadowIntensity*100;
             if(def?.Kind==MarkerKind.Arrow)ArrowFormPicker.SelectedIndex=(int)def.Form;

@@ -7,7 +7,7 @@ namespace IMGViewer;
 internal static class DefaultAppRegistration
 {
     private const string CapabilitiesPath = @"Software\IMGViewer\Capabilities";
-    private const string ProgId = "IMGViewer.Image";
+    private const string LegacyProgId = "IMGViewer.Image";
 
     internal static void RegisterCurrentExecutable()
     {
@@ -15,7 +15,24 @@ internal static class DefaultAppRegistration
         if (!File.Exists(executable) || !Path.GetFileNameWithoutExtension(executable).StartsWith("IMGViewer", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Ejecuta IMGViewer.exe desde la ubicación donde lo conservarás para registrar el visor.");
         string command = "\"" + executable + "\" \"%1\"";
-        using (var program = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ProgId))
+        var formats = ViewerPreferences.AvailableExtensions.ToLookup(FormatName);
+        string iconFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "IMGViewer", "FileTypeIcons");
+        Directory.CreateDirectory(iconFolder);
+
+        foreach (var format in formats)
+        {
+            string iconPath = InstallFormatIcon(iconFolder, format.Key);
+            using var program = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + FormatProgId(format.Key));
+            program.SetValue("", "Imagen " + format.Key);
+            using var icon = program.CreateSubKey("DefaultIcon");
+            icon.SetValue("", "\"" + iconPath + "\",0");
+            using var open = program.CreateSubKey(@"shell\open\command");
+            open.SetValue("", command);
+        }
+
+        // Keep existing default choices working until users select the format-specific associations.
+        using (var program = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + LegacyProgId))
         {
             program.SetValue("", "Imagen de IMG Viewer");
             program.SetValue("FriendlyTypeName", "Imagen de IMG Viewer");
@@ -28,7 +45,7 @@ internal static class DefaultAppRegistration
             capabilities.SetValue("ApplicationDescription", "Visor de imágenes, capturas y marcación.");
             capabilities.SetValue("ApplicationIcon", "\"" + executable + "\",0");
             using var associations = capabilities.CreateSubKey("FileAssociations");
-            foreach (string extension in ViewerPreferences.AvailableExtensions) associations.SetValue(extension, ProgId);
+            foreach (string extension in ViewerPreferences.AvailableExtensions) associations.SetValue(extension, FormatProgId(FormatName(extension)));
         }
         using (var registered = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications"))
             registered.SetValue("IMGViewer", CapabilitiesPath);
@@ -42,10 +59,34 @@ internal static class DefaultAppRegistration
         foreach (string extension in ViewerPreferences.AvailableExtensions)
         {
             using var openWith = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + extension + @"\OpenWithProgids");
-            openWith.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.None);
+            openWith.SetValue(FormatProgId(FormatName(extension)), Array.Empty<byte>(), RegistryValueKind.None);
         }
         // Refresh Shell registration; never modify UserChoice or force default associations.
         SHChangeNotify(0x08000000, 0, 0, 0);
+    }
+
+    private static string FormatName(string extension) =>
+        extension == ".jpg" ? "JPEG" : extension[1..].ToUpperInvariant();
+
+    private static string FormatProgId(string format) => LegacyProgId + "." + format;
+
+    private static string InstallFormatIcon(string directory, string format)
+    {
+        using var resource = typeof(DefaultAppRegistration).Assembly.GetManifestResourceStream("IMGViewer.FormatIcons." + format + ".ico")
+            ?? throw new InvalidOperationException("No se encontró el icono para " + format + ".");
+        string destination = Path.Combine(directory, format + ".ico");
+        string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var file = File.Create(temporary))
+                resource.CopyTo(file);
+            File.Move(temporary, destination, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+        return destination;
     }
 
     [DllImport("shell32.dll")]

@@ -8,6 +8,9 @@ namespace IMGViewer;
 
 public partial class CaptureSettingsWindow : Window
 {
+    private void ShareApp_Click(object sender,RoutedEventArgs e)
+    {if(sender is System.Windows.Controls.Button button)button.Content=ViewerPromotion.CopyLink()?"Enlace copiado":"Reintentar copia";}
+    private void AuthorProjects_Click(object sender,RoutedEventArgs e)=>ViewerPromotion.Open(ViewerPromotion.AuthorUrl);
     public CaptureSettingsWindow()
     {
         InitializeComponent();

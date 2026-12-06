@@ -11,6 +11,7 @@ public partial class MainWindow
     private bool panTool;
     private readonly List<string> addedGalleryFolders = [];
     private string? selectedGalleryFolder;
+    private string? displayedGalleryFolder;
     private bool syncingFolderPicker;
     private sealed record GalleryFolderEntry(string Path) { public string Name => System.IO.Path.GetFileName(Path.TrimEnd('\\')) is { Length: > 0 } name ? name : Path; public override string ToString() => Name; }
     private void MainWindowFrame_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateWindowCornerClip();
@@ -34,6 +35,7 @@ public partial class MainWindow
 
     private void ToggleViewerBackground()
     {
+        if(IsFolderGridOpen)return;
         viewerBackgroundMode = 1 - viewerBackgroundMode;
         UpdateBackgroundToggle();
         PhotoViewport.Background = (Brush)FindResource(viewerBackgroundMode == 0 ? "ViewerBackground" : "TransparencyBackground");
@@ -46,23 +48,50 @@ public partial class MainWindow
     private void UpdateGalleryFolderPicker(string folder)
     {
         if (GalleryFolderPicker is null) return;
-        string current = CurrentGridImage is { } image ? System.IO.Path.GetDirectoryName(image)! : CapturePreferences.CaptureFolder;
-        var folders = new[] { current, folder }.Concat(addedGalleryFolders).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (GalleryFolderPicker.ItemsSource is GalleryFolderEntry[] existing && existing.Select(item => item.Path).SequenceEqual(folders, StringComparer.OrdinalIgnoreCase)) return;
+        displayedGalleryFolder = folder;
+        bool favorite = addedGalleryFolders.Contains(folder, StringComparer.OrdinalIgnoreCase);
+        GalleryFavoriteIcon.Text = favorite ? "\uE735" : "\uE734";
+        GalleryFavoriteButton.IsEnabled = favorite || Directory.Exists(folder);
+        GalleryFavoriteButton.ToolTip = favorite ? "Quitar carpeta de favoritos" : "Añadir carpeta a favoritos";
+        System.Windows.Automation.AutomationProperties.SetName(GalleryFavoriteButton, (string)GalleryFavoriteButton.ToolTip);
+        GalleryCurrentFolder.Text = new GalleryFolderEntry(folder).Name;
+        GalleryFolderPicker.ToolTip = folder;
         syncingFolderPicker = true;
-        try { GalleryFolderPicker.ItemsSource = folders.Select(path => new GalleryFolderEntry(path)).ToArray(); GalleryFolderPicker.SelectedValue = folder; }
+        try
+        {
+            if (GalleryFolderPicker.ItemsSource is not GalleryFolderEntry[] existing ||
+                !existing.Select(item => item.Path).SequenceEqual(addedGalleryFolders, StringComparer.OrdinalIgnoreCase))
+                GalleryFolderPicker.ItemsSource = addedGalleryFolders.Select(path => new GalleryFolderEntry(path)).ToArray();
+            GalleryFolderPicker.SelectedValue = favorite ? folder : null;
+        }
         finally { syncingFolderPicker = false; }
     }
-    private void AddGalleryFolder_Click(object sender, RoutedEventArgs e)
+
+    private void OpenGalleryFolder_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new OpenFolderDialog { Title = "Añadir carpeta a la galería" };
-        if (picker.ShowDialog(this) != true) return;
-        string folder = Path.GetFullPath(picker.FolderName);
-        if (!addedGalleryFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) addedGalleryFolders.Add(folder);
-        try { using var settings = Registry.CurrentUser.CreateSubKey(@"Software\IMGViewer"); settings.SetValue("GalleryFolders", addedGalleryFolders.ToArray(), RegistryValueKind.MultiString); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { StatusText.Text = "La carpeta se añadió para esta sesión, pero no se pudo guardar."; }
-        SelectGalleryFolder(folder);
+        var picker = new OpenFolderDialog { Title = "Abrir carpeta en la galería" };
+        if (picker.ShowDialog(this) == true) SelectGalleryFolder(Path.GetFullPath(picker.FolderName));
     }
+
+    private void FavoriteGalleryFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (displayedGalleryFolder is not string folder) return;
+        int index = addedGalleryFolders.FindIndex(path => StringComparer.OrdinalIgnoreCase.Equals(path, folder));
+        if (index >= 0) addedGalleryFolders.RemoveAt(index);
+        else if (Directory.Exists(folder)) addedGalleryFolders.Add(folder);
+        else return;
+        try
+        {
+            using var settings = Registry.CurrentUser.CreateSubKey(@"Software\IMGViewer");
+            settings.SetValue("GalleryFolders", addedGalleryFolders.ToArray(), RegistryValueKind.MultiString);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            StatusText.Text = "Se cambiaron los favoritos de esta sesión, pero no se pudieron guardar.";
+        }
+        UpdateGalleryFolderPicker(folder);
+    }
+
     private void GalleryFolderPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!syncingFolderPicker && GalleryFolderPicker.SelectedValue is string folder) SelectGalleryFolder(folder);

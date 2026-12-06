@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.IO;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -19,13 +19,13 @@ public sealed record UpdateManifest(string Version, string DownloadUrl, string S
     public static UpdateManifest Parse(string json)
     {
         var manifest = JsonSerializer.Deserialize<UpdateManifest>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            ?? throw new InvalidOperationException("El catÃ¡logo de actualizaciones estÃ¡ vacÃ­o.");
+            ?? throw new InvalidOperationException("El catálogo de actualizaciones está vacío.");
         if (manifest.Version is null || !Regex.IsMatch(manifest.Version, @"^\d+\.\d+\.\d+$") || !System.Version.TryParse(manifest.Version, out _))
-            throw new InvalidOperationException("La versiÃ³n publicada no es vÃ¡lida.");
+            throw new InvalidOperationException("La versión publicada no es válida.");
         if (manifest.DownloadUrl != ExecutableUrl || manifest.Sha256 is null || !Regex.IsMatch(manifest.Sha256, "^[a-fA-F0-9]{64}$"))
-            throw new InvalidOperationException("El catÃ¡logo contiene una descarga no vÃ¡lida.");
+            throw new InvalidOperationException("El catálogo contiene una descarga no válida.");
         if (manifest.ReleaseNotes is null || manifest.ReleaseNotes.Length > 4000)
-            throw new InvalidOperationException("Las notas de la versiÃ³n no son vÃ¡lidas.");
+            throw new InvalidOperationException("Las notas de la versión no son válidas.");
         return manifest;
     }
 
@@ -38,10 +38,10 @@ public sealed record UpdateManifest(string Version, string DownloadUrl, string S
     public async Task VerifyExecutable(string path, CancellationToken token)
     {
         if (!string.Equals(await HashFile(path, token), Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("La descarga no coincide con la versiÃ³n publicada. IntÃ©ntalo de nuevo mÃ¡s tarde.");
+            throw new InvalidOperationException("La descarga no coincide con la versión publicada. Inténtalo de nuevo más tarde.");
         var info = FileVersionInfo.GetVersionInfo(path);
         var version = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
         if (Normalize(version) != ParsedVersion)
-            throw new InvalidOperationException("La versiÃ³n del ejecutable no coincide con el catÃ¡logo.");
+            throw new InvalidOperationException("La versión del ejecutable no coincide con el catálogo.");
     }
 }

@@ -4,9 +4,11 @@ using System.Windows.Controls.Primitives;
 namespace IMGViewer;
 public partial class MainWindow
 {
+    private bool wasCompact,compactGalleryOpen,compactToolsOpen;
     private void ApplyCompactMode()
     {
         bool compact = ActualWidth < 640;
+        if(compact!=wasCompact){compactGalleryOpen=compactToolsOpen=false;wasCompact=compact;}
         MainMenu.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         CompactMenuButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         DesktopActions.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
@@ -17,6 +19,8 @@ public partial class MainWindow
             foreach (var button in FloatingControls.Children.OfType<Button>())
             {
                 if (button == ViewModeButton || button == CropButton || button == GridLayoutButton || button == SlideShowButton) continue;
+                if(IsFolderGridOpen && button.Tag as string is "fullscreen" or "zen" or "background")
+                {button.Visibility=Visibility.Collapsed;continue;}
                 button.Visibility = ActualWidth < 900 && (button.Tag as string) != "shortcuts" ? Visibility.Collapsed : Visibility.Visible;
             }
         }
@@ -34,9 +38,9 @@ public partial class MainWindow
         if (!compact) return;
         GalleryColumn.Width = ToolsColumn.Width = GallerySplitterColumn.Width = ToolsSplitterColumn.Width = new GridLength(0);
         GalleryColumn.MinWidth = ToolsColumn.MinWidth = 0;
-        GalleryPanel.Visibility = !zenMode && !windowedMode.HasValue && galleryOpen ? Visibility.Visible : Visibility.Collapsed;
-        ToolsPanel.Visibility = !zenMode && !windowedMode.HasValue && toolsOpen ? Visibility.Visible : Visibility.Collapsed;
-        if (!zenMode && !windowedMode.HasValue && galleryOpen) RefreshGallery();
+        GalleryPanel.Visibility = !zenMode && !windowedMode.HasValue && compactGalleryOpen ? Visibility.Visible : Visibility.Collapsed;
+        ToolsPanel.Visibility = !zenMode && !windowedMode.HasValue && compactToolsOpen ? Visibility.Visible : Visibility.Collapsed;
+        if (!zenMode && !windowedMode.HasValue && compactGalleryOpen) RefreshGallery();
     }
     private void CompactMenu_Click(object sender, RoutedEventArgs e)
     {

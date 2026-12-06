@@ -6,6 +6,10 @@ using System.Windows.Media;
 namespace IMGViewer;
 public partial class MainWindow
 {
+    private static readonly Brush NewImageStatusBrush=new SolidColorBrush(Color.FromRgb(115,201,145));
+    private static readonly Brush ModifiedImageStatusBrush=new SolidColorBrush(Color.FromRgb(226,192,141));
+    private static Brush SaveStatusBrush(bool unsaved,bool modified)=>modified?ModifiedImageStatusBrush:unsaved?NewImageStatusBrush:Brushes.LightGray;
+    private Brush CurrentSaveStatusBrush=>SaveStatusBrush(HasUnsavedCapture,HasPendingChanges);
     private string? captureExportPath;
     private string? destinationFile;
     private string destinationFolder = "";
@@ -28,7 +32,8 @@ public partial class MainWindow
             CaptureDestinationText.Text = $"{label}: {Path.Combine(displayFolder,Path.GetFileName(destinationFile))}";
             CaptureDestinationButton.ToolTip = $"{destinationFile}\nClic para abrir la carpeta y seleccionar el archivo.";
         }
-        ImageInfo.Foreground = HasUnsavedCapture ? Brushes.Orange : Brushes.LightGray;
+        ImageInfo.Foreground = CurrentSaveStatusBrush;
+        CaptureDestinationText.Foreground = CurrentSaveStatusBrush;
     }
     private void CaptureDestination_Click(object sender, RoutedEventArgs e)
     {
