@@ -25,7 +25,7 @@ public partial class MainWindow
     private void PreviewGestureCrop()
     {
         UpdateInlineCropAdorners();
-        StatusText.Text = KeepCaptureCropFrame ? "Ajusta el recorte · Enter acepta · Esc restablece el marco." : "Ajusta el recorte · Enter acepta · Esc cancela.";
+        StatusText.Text = KeepCaptureCropFrame ? "Ajusta el recorte · Enter acepta · Esc descarta los cambios." : "Ajusta el recorte · Enter acepta · Esc cancela.";
         Keyboard.Focus(this);
     }
     private BitmapSource? inlineCropBitmap;
@@ -108,7 +108,7 @@ public partial class MainWindow
         }
         if(!inlineCropPending) return;
         UpdateInlineCropAdorners();
-        StatusText.Text = KeepCaptureCropFrame ? "Ajusta el recorte · Enter acepta · Esc restablece el marco." : "Ajusta el recorte · Enter acepta · Esc cancela.";
+        StatusText.Text = KeepCaptureCropFrame ? "Ajusta el recorte · Enter acepta · Esc descarta los cambios." : "Ajusta el recorte · Enter acepta · Esc cancela.";
     }
 
     private Rect InlineCropViewBounds(Rect pixels)
@@ -178,21 +178,10 @@ public partial class MainWindow
 
     private bool HandleInlineCropKey(KeyEventArgs e)
     {
-        if(inlineCropBitmap is null || IsFolderGridOpen || Keyboard.FocusedElement is TextBoxBase or ComboBox || MainMenu.IsKeyboardFocusWithin || Workspace.ContextMenu?.IsOpen==true) return false;
-        if (e.Key == Key.Escape)
-        {
-            e.Handled = true;
-            if (KeepCaptureCropFrame)
-            {
-                var bitmap = inlineCropBitmap;
-                inlineCropBounds = new Rect(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
-                inlineCropPending = false;
-                UpdateInlineCropAdorners();
-                StatusText.Text = string.Empty;
-            }
-            else CancelInlineCrop();
-            return true;
-        }
+        if (inlineCropBitmap is null || IsFolderGridOpen || MainMenu.IsKeyboardFocusWithin ||
+            Workspace.ContextMenu?.IsOpen == true) return false;
+
+        if (Keyboard.FocusedElement is TextBoxBase or ComboBox) return false;
         if(e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.None) { e.Handled=true; ApplyInlineCrop(); return true; }
         return false;
     }
@@ -206,18 +195,25 @@ public partial class MainWindow
         if(InlineCropCanvas is not null) InlineCropCanvas.Visibility=Visibility.Collapsed;
 
     }
+    private CroppedBitmap RenderInlineCrop(BitmapSource bitmap)
+    {
+        int left=Math.Clamp((int)Math.Floor(inlineCropBounds.Left),0,bitmap.PixelWidth-1);
+        int top=Math.Clamp((int)Math.Floor(inlineCropBounds.Top),0,bitmap.PixelHeight-1);
+        int right=Math.Clamp((int)Math.Ceiling(inlineCropBounds.Right),left+1,bitmap.PixelWidth);
+        int bottom=Math.Clamp((int)Math.Ceiling(inlineCropBounds.Bottom),top+1,bitmap.PixelHeight);
+        var result = new CroppedBitmap(FlattenMarkers(bitmap), new Int32Rect(left, top, right - left, bottom - top));
+        result.Freeze();
+        return result;
+    }
+
     private void ApplyInlineCrop()
     {
         if(inlineCropBitmap is not { } bitmap) return;
         if(!inlineCropPending) { if (!KeepCaptureCropFrame) CancelInlineCrop(); return; }
         EndInlineText(true);
-        int left=Math.Clamp((int)Math.Floor(inlineCropBounds.Left),0,bitmap.PixelWidth-1);
-        int top=Math.Clamp((int)Math.Floor(inlineCropBounds.Top),0,bitmap.PixelHeight-1);
-        int right=Math.Clamp((int)Math.Ceiling(inlineCropBounds.Right),left+1,bitmap.PixelWidth);
-        int bottom=Math.Clamp((int)Math.Ceiling(inlineCropBounds.Bottom),top+1,bitmap.PixelHeight);
         try
         {
-            var result=new CroppedBitmap(FlattenMarkers(bitmap),new Int32Rect(left,top,right-left,bottom-top)); result.Freeze();
+            var result = RenderInlineCrop(bitmap);
             var undo=new CropUndoState(result,bitmap,rotationBasePhoto,rotationDegrees,hasPixelEdit,markers.ToArray());
             if(!CanUndoCrop) cropUndo.Clear();
             CancelInlineCrop();

@@ -62,11 +62,7 @@ public partial class App : Application
         var window = new MainWindow();
         MainWindow = window;
         restoreDrafts = window.RestoreCaptureDraftsAsync(preferLatest: string.IsNullOrEmpty(path));
-        instance.Listen(path => Dispatcher.InvokeAsync(() =>
-        {
-            if (path.Length == 0) ReopenViewer();
-            else ShowViewer(path);
-        }));
+        instance.Listen(path => Dispatcher.InvokeAsync(() => OnLaunchRequest(path)));
         if (!startInTray)
         {
             ShowViewer(path);
@@ -117,7 +113,7 @@ public partial class App : Application
         {
             if (e.Item is { } item) { item.ForeColor = trayMenu.ForeColor; item.Padding = new Forms.Padding(12, 7, 12, 7); }
         };
-        trayMenu.Items.Add("Abrir IMG Viewer", null, (_, _) => ReopenViewer());
+        trayMenu.Items.Add("Abrir IMG Viewer", null, OnNotificationAreaOpen);
         trayMenu.Items.Add("Capturar pantalla", null, (_, _) =>
         {
             // Let the native tray menu close before taking the desktop snapshot.
@@ -149,9 +145,17 @@ public partial class App : Application
             ContextMenuStrip = trayMenu,
             Visible = true
         };
-        tray.DoubleClick += (_, _) => ReopenViewer();
-        tray.BalloonTipClicked += (_, _) => ReopenViewer();
+        tray.DoubleClick += OnNotificationAreaOpen;
+        tray.BalloonTipClicked += OnNotificationAreaOpen;
     }
+
+    private void OnLaunchRequest(string path)
+    {
+        if (path.Length == 0) ReopenViewer();
+        else ShowViewer(path);
+    }
+
+    private void OnNotificationAreaOpen(object? sender, EventArgs e) => ReopenViewer();
 
     private async void ReopenViewer()
     {

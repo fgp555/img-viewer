@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -6,10 +6,11 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using IMGViewer;
-internal static class Program
+internal static partial class Program
 {
     private const BindingFlags Flags=BindingFlags.Instance|BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
     private static readonly Type Type=typeof(MainWindow);
@@ -26,17 +27,68 @@ internal static class Program
     private static bool Near(Rect a,Rect b)=>Math.Abs(a.X-b.X)<.001&&Math.Abs(a.Y-b.Y)<.001&&Math.Abs(a.Width-b.Width)<.001&&Math.Abs(a.Height-b.Height)<.001;
     private static Rect Bounds(object marker)=>(Rect)marker.GetType().GetProperty("PatchBounds")!.GetValue(marker)!;
     private static byte[] Pixel(BitmapSource bitmap,int x,int y){var bytes=new byte[4];bitmap.CopyPixels(new Int32Rect(x,y,1,1),bytes,4,0);return bytes;}
+    private static void CheckCopyAndEscape(MainWindow window, object capture, BitmapSource original, IList markers)
+    {
+        Call(window, "RestoreCaptureSelection", capture);
+        var photo = (Image)Field(window, "Photo")!;
+        var cropCanvas = (Canvas)Field(window, "InlineCropCanvas")!;
+        var geometry = Call(null, "CreateArrowMark", new Point(30, 40), new Point(240, 40), 10.0);
+        var marker = Activator.CreateInstance(Type.GetNestedType("StyledMarker", BindingFlags.NonPublic)!,
+            new object?[] { geometry, Brushes.Red, 10.0, false, null, null, new Rect(), 0.0, false, null });
+        markers.Add(marker);
+        Call(window, "BeginInlineText", new Point(40, 100), (double?)180);
+        ((TextBox)Field(window, "inlineText")!).Text = "Fecha de prueba";
+
+        KeyEventArgs KeyPress(Key key) => new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, key)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        var previousClipboard = Clipboard.GetDataObject();
+        try
+        {
+            var copy = KeyPress(Key.C);
+            Check((bool)Call(window, "TryCopyWorkspaceImage", copy, ModifierKeys.Control)! && copy.Handled,
+                "Ctrl+C did not copy the edited image");
+            var image = Clipboard.GetImage() ?? throw new Exception("Clipboard did not contain an image");
+            var copied = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+            Check(Pixel(copied, 120, 40)[2] > 200, "Copied image lost the arrow");
+
+            var textPixels = new byte[180 * 40 * 4];
+            copied.CopyPixels(new Int32Rect(40, 100, 180, 40), textPixels, 180 * 4, 0);
+            Check(textPixels.Where((_, index) => index % 4 == 2).Any(red => red > 0),
+                "Copied image lost the text being edited");
+        }
+        finally
+        {
+            if (previousClipboard is null) Clipboard.Clear();
+            else Clipboard.SetDataObject(previousClipboard, true);
+        }
+
+        window.WindowState = WindowState.Normal;
+        window.Activate();
+        Call(window, "BeginInlineText", new Point(40, 160), (double?)180);
+        ((TextBox)Field(window, "inlineText")!).Text = "Texto sin confirmar";
+        Set(window, "inlineCropBounds", new Rect(10, 10, 100, 80));
+        Set(window, "inlineCropPending", true);
+        var escape = KeyPress(Key.Escape);
+        window.RaiseEvent(escape);
+        Check(escape.Handled && markers.Count == 0 && Field(window, "inlineText") is null,
+            "Escape did not discard pending edits in the current capture");
+        Check(ReferenceEquals(photo.Source, original), "Escape did not restore the original capture");
+        Check(cropCanvas.Visibility == Visibility.Visible &&
+            Near((Rect)Field(window, "inlineCropBounds")!, new Rect(0, 0, original.PixelWidth, original.PixelHeight)),
+            "Escape did not keep the crop frame at the capture edges");
+    }
+
     [STAThread] private static int Main()
     {
         string folder=Path.Combine(Path.GetTempPath(),"IMGViewer-composition-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
-        var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};MainWindow? window=null;int result=1;
+        var app=new CompositionApp {ShutdownMode=ShutdownMode.OnExplicitShutdown};MainWindow? window=null;int result=1;
         try
         {
             string original=Path.Combine(folder,"base.png");var baseBitmap=Bitmap(400,300,255,0,0);
             using(var file=File.Create(original)){var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(baseBitmap));encoder.Save(file);}
             byte[] before=File.ReadAllBytes(original);
             window=new MainWindow {Width=900,Height=650};Set(window,"restoredStartupPlacement",true);Set(window,"galleryOpen",false);Set(window,"toolsOpen",false);
-            Call(window,"OpenImage",original,true);app.MainWindow=window;
+            Call(window,"OpenImage",original,true,false);app.MainWindow=window;
             window.ContentRendered+=(_,_)=>{
                 try
                 {
@@ -388,17 +440,17 @@ internal static class Program
                     var other=Activator.CreateInstance(modelType,true)!;removedDrafts.Add(Id(other));
                     modelType.GetProperty("Photo")!.SetValue(other,baseBitmap);modelType.GetProperty("Preview")!.SetValue(other,baseBitmap);
                     modelType.GetField("SavedPhoto")!.SetValue(other,baseBitmap);modelType.GetField("RotationBase")!.SetValue(other,baseBitmap);
-                    Call(window,"ShowSessionCapture",model);window.UpdateLayout();
+                    Call(window,"ShowSessionCapture",model,false);window.UpdateLayout();
                     Check(markers.Count==1&&(bool)markers[0]!.GetType().GetProperty("IsPastedImage")!.GetValue(markers[0])!,"History did not restore editable layer");
-                    Call(window,"ShowSessionCapture",other);Call(window,"ShowSessionCapture",model);window.UpdateLayout();
+                    Call(window,"ShowSessionCapture",other,false);Call(window,"ShowSessionCapture",model,false);window.UpdateLayout();
                     Check(markers.Count==1&&Near(Bounds(markers[0]!),initial),"Switching captures lost layer placement");
                     bodies=(IDictionary)Field(window,"pastedImageBodies")!;Check(bodies.Count==1,"History did not rebuild layer handles");
                     Call(window,"PlacePastedImage",0,"right");var historyCanvas=((Image)Field(window,"Photo")!).Source;
-                    Call(window,"ShowSessionCapture",other);Call(window,"ShowSessionCapture",model);window.UpdateLayout();
+                    Call(window,"ShowSessionCapture",other,false);Call(window,"ShowSessionCapture",model,false);window.UpdateLayout();
                     Check(ReferenceEquals(((Image)Field(window,"Photo")!).Source,historyCanvas)&&markers.Count==1,"History lost expanded editable canvas");
                     Call(window,"ClearWorkspaceImage");
                     Check(((Image)Field(window,"Photo")!).Source is null&&!((bool)modelType.GetProperty("IsActive")!.GetValue(model)!),"Close left capture active");
-                    Call(window,"ShowSessionCapture",model);window.UpdateLayout();
+                    Call(window,"ShowSessionCapture",model,false);window.UpdateLayout();
                     Check(ReferenceEquals(((Image)Field(window,"Photo")!).Source,historyCanvas)&&markers.Count==1,"Cannot reopen composition after closing workspace");
                     Set(window,"selectedPastedImage",0);Check((bool)Call(window,"DeleteSelectedPastedImage")!,"Recovered image is not editable");Call(window,"UndoWorkspace");
                     Check(markers.Count==1,"Undo editing recovered image failed");
@@ -413,20 +465,25 @@ internal static class Program
                     historyWindow.Close();
                     var latestHistory=(IList)Field(window,"captureHistory")!;
                     bool addedModel=!latestHistory.Contains(model),addedOther=!latestHistory.Contains(other);
-                    if(addedModel)latestHistory.Add(model);if(addedOther)latestHistory.Add(other);
+                    if(addedModel)Call(window,"InsertCaptureInHistory",model);if(addedOther)Call(window,"InsertCaptureInHistory",other);
                     var expectedLatest=latestHistory.Cast<object>().OrderByDescending(item=>(DateTime)modelType.GetProperty("Created")!.GetValue(item)!).First();
-                    Call(window,"ShowLatestCapture");
+                    ((ListBox)Field(window,"CaptureHistoryList")!).ItemsSource = latestHistory;
+                    Check(ReferenceEquals(latestHistory[0], expectedLatest), "Newest capture must be first");
+                    Call(window,"RestoreCaptureSelection",expectedLatest);
                     Check(ReferenceEquals(Type.GetProperty("activeCapture",Flags)!.GetValue(window),expectedLatest),"Startup did not select newest capture");
                     Check((bool)Field(window,"historyView")!&&(bool)Field(window,"galleryOpen")!,"Startup capture tab must be visible");
                     Check(ReferenceEquals(((ListBox)Field(window,"CaptureHistoryList")!).SelectedItem,expectedLatest),"Startup capture selection not highlighted");
                     if(addedModel)latestHistory.Remove(model);if(addedOther)latestHistory.Remove(other);
-                    Call(window,"ShowSessionCapture",model);
+                    Call(window,"ShowSessionCapture",model,false);
                     // Regression: old code could leave an active capture with an empty workspace.
                     ((Image)Field(window,"Photo")!).Source=null;((FrameworkElement)Field(window,"EmptyState")!).Visibility=Visibility.Visible;
-                    Call(window,"ShowSessionCapture",model);Check(((Image)Field(window,"Photo")!).Source is not null&&markers.Count==1,"Stale active capture prevented recovery");
+                    Call(window,"ShowSessionCapture",model,false);Check(((Image)Field(window,"Photo")!).Source is not null&&markers.Count==1,"Stale active capture prevented recovery");
+                    CheckCopyAndEscape(window, other, baseBitmap, markers);
+                    CheckGalleryAndReopen(app, window, folder, original, model, other);
+                    CheckImageFormats(window, folder);
                     Type.GetProperty("activeCapture",Flags)!.SetValue(window,null);
                     Check(File.ReadAllBytes(original).SequenceEqual(before),"Composition modified original file");
-                    result=0;Console.WriteLine($"PASS: {checks} composition checks — placement, export pixels, zoom-aware move, proportional resize, transform/paste undo, cancel, stacking and editable draft recovery. Clipboard and user drafts unchanged.");
+                    result=0;Console.WriteLine($"PASS: {checks} composition checks — placement, export pixels, zoom-aware move, proportional resize, transform/paste undo, cancel, stacking and editable draft recovery. Includes copy, Escape, search, favorites, reopen handlers and image formats.");
                 }
                 catch(Exception error){Console.Error.WriteLine(error);}
                 finally{Set(window,"restoredStartupPlacement",false);window.Close();app.Shutdown();}
@@ -436,6 +493,13 @@ internal static class Program
         catch(Exception error){Console.Error.WriteLine(error);if(window is not null){Set(window,"restoredStartupPlacement",false);window.Close();}}
         finally
         {
+            foreach (string name in new[] { Path.Combine("gallery", "sub"), "gallery", "formats" })
+            {
+                string fixtureFolder = Path.Combine(folder, name);
+                if (!Directory.Exists(fixtureFolder)) continue;
+                foreach (string file in Directory.GetFiles(fixtureFolder)) File.Delete(file);
+                Directory.Delete(fixtureFolder);
+            }
             foreach(string file in Directory.GetFiles(folder))File.Delete(file);Directory.Delete(folder);
         }
         return result;

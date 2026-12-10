@@ -540,10 +540,12 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (TryResetImageWithEscape(e)) return;
         if (TryExitZenWithEscape(e)) return;
         if (HandleInlineCropKey(e)) { return; }
         if (HandleGalleryInteractionKey(e)) { return; }
         if (HandleCloudKey(e)) { return; }
+        if (TryCopyWorkspaceImage(e, Keyboard.Modifiers)) return;
         if (HandleWorkspaceKey(e)) { return; }
         if (markerDrag.HasValue)
         {
@@ -647,26 +649,6 @@ public partial class MainWindow : Window
             if (!e.IsRepeat)
             {
                 RenameCurrentPhoto();
-            }
-
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.C && modifiers == ModifierKeys.Control && Photo.Source is BitmapSource bitmap)
-        {
-            if (!e.IsRepeat)
-            {
-                try
-                {
-                    Clipboard.SetImage(FlattenMarkers(bitmap));
-                    StatusText.Text = "Imagen copiada al portapapeles.";
-                    MinimizeAfterSuccessfulCopy();
-                }
-                catch (ExternalException)
-                {
-                    StatusText.Text = "No se pudo copiar la imagen. Vuelve a intentarlo.";
-                }
             }
 
             e.Handled = true;
@@ -979,13 +961,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        bool keepCropFrame = KeepCaptureCropFrame && inlineCropBitmap is not null;
+        CancelInlineCrop();
         ClearMarkers();
         Photo.Source = bitmap;
         rotationBasePhoto = bitmap;
         hasPixelEdit = false;
         SetRotationDegrees(0);
         ResetPhotoView();
+        if (keepCropFrame) EnableInlineCrop();
+        UpdatePendingSaveIndicator();
         UpdateMetadataFooter();
+        RememberActiveCapture();
         StatusText.Text = string.Empty;
     }
 

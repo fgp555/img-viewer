@@ -421,11 +421,33 @@ public partial class MainWindow
         if (ViewerPreferences.MinimizeAfterCopy) WindowState = WindowState.Minimized;
     }
 
+    private bool TryCopyWorkspaceImage(KeyEventArgs e, ModifierKeys modifiers)
+    {
+        if (e.Key != Key.C || modifiers != ModifierKeys.Control || IsFolderGridOpen ||
+            Photo.Source is not BitmapSource || markerDrag.HasValue || MainMenu.IsKeyboardFocusWithin ||
+            MainMenu.Items.OfType<MenuItem>().Any(item => item.IsSubmenuOpen) || Workspace.ContextMenu?.IsOpen == true ||
+            Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } ||
+            Keyboard.FocusedElement is TextBoxBase && inlineText?.IsKeyboardFocusWithin != true)
+            return false;
+
+        e.Handled = true;
+        if (!e.IsRepeat) CopyWorkspaceImage();
+        return true;
+    }
+
     private void CopyWorkspaceImage()
     {
         if (IsFolderGridOpen) { CopyGridFiles(); return; }
         if (Photo.Source is not BitmapSource bitmap) return;
-        try { Clipboard.SetImage(FlattenMarkers(bitmap)); StatusText.Text = "Imagen copiada al portapapeles."; MinimizeAfterSuccessfulCopy(); }
+        EndInlineText(true);
+        try
+        {
+            BitmapSource rendered = inlineCropPending && ReferenceEquals(inlineCropBitmap, bitmap)
+                ? RenderInlineCrop(bitmap) : FlattenMarkers(bitmap);
+            Clipboard.SetImage(rendered);
+            StatusText.Text = "Imagen copiada al portapapeles.";
+            MinimizeAfterSuccessfulCopy();
+        }
         catch (ExternalException) { StatusText.Text = "No se pudo copiar la imagen. Vuelve a intentarlo."; }
     }
 

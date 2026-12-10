@@ -46,7 +46,8 @@ public partial class MainWindow
 
     private bool TryStartMarker(MouseButtonEventArgs e)
     {
-        MarkerKind? kind = Keyboard.Modifiers switch
+        ModifierKeys modifiers = Keyboard.Modifiers;
+        MarkerKind? kind = modifiers switch
         {
             ModifierKeys.Control | ModifierKeys.Alt => MarkerKind.Crop,
             ModifierKeys.Control | ModifierKeys.Shift => MarkerKind.Arrow,
@@ -68,8 +69,12 @@ public partial class MainWindow
         if (CaptureMouse())
         {
             dragArrowForm = kind == MarkerKind.Arrow
-                ? Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)
-                    ? ArrowForm.Curved : (ArrowForm)(ArrowFormPicker?.SelectedIndex ?? 0)
+                ? modifiers switch
+                {
+                    ModifierKeys.Alt => ArrowForm.Classic,
+                    ModifierKeys.Control | ModifierKeys.Shift => ArrowForm.Curved,
+                    _ => (ArrowForm)(ArrowFormPicker?.SelectedIndex ?? 0)
+                }
                 : null;
             freehandPoints.Clear();
             freehandPressure.Clear(); freehandPressure.Add(0.7);
@@ -335,14 +340,14 @@ public partial class MainWindow
         for (int i=0;i<=segments;i++)
         {
             double t = neckT*i/segments;
-            double halfWidth = stroke * (0.42 + 0.83 * Math.Pow(t/neckT,0.85));
+            double halfWidth = stroke * 0.85 * Math.Pow(t / neckT, 0.85);
             left.Add(At(t)+Normal(t)*halfWidth);
             right.Add(At(t)-Normal(t)*halfWidth);
         }
         Point neck = At(neckT); Vector normal = Normal(neckT);
-        double wing = Math.Max(stroke*2.2,headLength*0.45);
+        double wing = Math.Max(stroke * 1.65, headLength * 0.35);
         Vector tangent = new(normal.Y, -normal.X);
-        // Keep a shallow harpoon notch, with softened barbs and a flat-cut tail.
+        // Keep a shallow harpoon notch, with softened barbs. The shaft starts at zero width to form a pointed tail.
         Point barbBase = neck - tangent * (headLength * 0.18);
         var geometry = new StreamGeometry();
         using(var context=geometry.Open())
