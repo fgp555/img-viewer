@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -64,6 +64,7 @@ public partial class MainWindow
                 handle.DragDelta+=InlineCrop_DragDelta;
                 handle.DragCompleted+=InlineCrop_DragCompleted;
                 InlineCropCanvas.Children.Add(handle); inlineCropHandles.Add(handle);
+                if (edge.Length == 2) CreateCropRotationHandle(edge);
             }
         }
         if(inlineCropActions is null)
@@ -141,8 +142,9 @@ public partial class MainWindow
         InlineCropCanvas.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
         CropButton.Background = inlineCropBitmap is null ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(52,54,55));
 
-        if(!visible || inlineCropMask is null || inlineCropOutline is null) return;
+        if(!visible || inlineCropMask is null || inlineCropOutline is null || activeCropRotationHandle is not null) return;
         Rect rect=InlineCropViewBounds(inlineCropBounds);
+        PositionCropRotationHandles(rect);
         Rect full=InlineCropViewBounds(new Rect(0,0,inlineCropBitmap!.PixelWidth,inlineCropBitmap.PixelHeight));
         inlineCropMask.Data=new CombinedGeometry(GeometryCombineMode.Exclude,new RectangleGeometry(full),new RectangleGeometry(rect));
         Canvas.SetLeft(inlineCropOutline,rect.Left); Canvas.SetTop(inlineCropOutline,rect.Top);
@@ -188,6 +190,10 @@ public partial class MainWindow
 
     private void CancelInlineCrop()
     {
+        var rotationHandle = activeCropRotationHandle;
+        activeCropRotationHandle = null;
+        if (PhotoCropRotation is not null) PhotoCropRotation.Angle = 0;
+        rotationHandle?.CancelDrag();
         inlineCropOutline?.BeginAnimation(OpacityProperty,null);
         inlineCropBitmap=null; inlineCropPending=false;
         if(CropButton is not null) CropButton.ClearValue(BackgroundProperty);

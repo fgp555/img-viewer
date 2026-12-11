@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -9,6 +9,9 @@ namespace IMGViewer;
 
 public partial class MainWindow
 {
+    private string[] folderContextBeforeCapture = [];
+    private string? folderSelectionBeforeCapture;
+    private string? folderContextPathBeforeCapture;
     private const int ScreenCaptureHotkey = 1;
     private const int HotkeyMessage = 0x0312;
     private HwndSource? windowSource;
@@ -218,6 +221,18 @@ public partial class MainWindow
 
     private void SaveAndOpenCapture(BitmapSource bitmap, DateTime timestamp)
     {
+        if (!historyView && !cloudView)
+        {
+            string[] context = folderImages.Length > 0
+                ? folderImages.ToArray()
+                : explorerOpenedPath is { } opened && File.Exists(opened) ? GetFolderImages(opened) : [];
+            if (context.Length > 0)
+            {
+                folderContextBeforeCapture = context;
+                folderSelectionBeforeCapture = CurrentGridImage ?? explorerOpenedPath;
+                folderContextPathBeforeCapture = Path.GetDirectoryName(folderSelectionBeforeCapture ?? context[0]);
+            }
+        }
         RememberActiveCapture();
         activeCapture = null;
         captureExportPath = null;
@@ -245,9 +260,6 @@ public partial class MainWindow
         AddCaptureToHistory(timestamp);
         UpdateCaptureDestination();
         HideCaptureFrame();
-        viewerBackgroundMode = 0;
-        UpdateBackgroundToggle();
-        PhotoViewport.Background = (System.Windows.Media.Brush)FindResource("ViewerBackground");
         SetZenMode(false);
         toolsOpen = true;
         ArrowFormPicker.SelectedIndex = 0;

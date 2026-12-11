@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -10,6 +10,7 @@ public partial class MainWindow
     private enum MarkerKind { Arrow, Rectangle, Freehand, Text, Blur, Crop, Ellipse }
     private enum ArrowForm { Classic, Tapered, Curved }
     private ArrowForm? dragArrowForm;
+    private bool dragNumberedArrow;
     private sealed record ArrowShape(Point Start, Point End, Point Control);
 
     private sealed record StyledMarker(Geometry Geometry, Brush Color, double Width, bool Contrast, ArrowShape? Curve = null, BitmapSource? Patch = null, Rect PatchBounds = default, double ShadowIntensity = 0, bool IsPastedImage = false, ElementDefinition? Definition = null);
@@ -26,7 +27,7 @@ public partial class MainWindow
 
     private readonly Dictionary<MarkerKind,double> markerWidths=new()
     {
-        [MarkerKind.Arrow]=60,[MarkerKind.Rectangle]=25,[MarkerKind.Ellipse]=25,[MarkerKind.Freehand]=40
+        [MarkerKind.Arrow]=50,[MarkerKind.Rectangle]=25,[MarkerKind.Ellipse]=25,[MarkerKind.Freehand]=40
     };
     private MarkerKind markerWidthTool=MarkerKind.Arrow;
     private bool syncingMarkerWidth;
@@ -41,6 +42,21 @@ public partial class MainWindow
     {
         if(syncingElementProperties)return;
         if(!syncingMarkerWidth){markerWidths[markerWidthTool]=e.NewValue;EditSelectedElement("width",e.NewValue);}
+    }
+    private void ResetMarkerWidthOnDoubleClick(object sender,MouseButtonEventArgs e)
+    {
+        if (activeMarkerTool is not { } kind || !markerWidths.ContainsKey(kind)) return;
+        markerWidths[kind] = kind switch
+        {
+            MarkerKind.Arrow => 50,
+            MarkerKind.Rectangle or MarkerKind.Ellipse => 25,
+            MarkerKind.Freehand => 40,
+            _ => markerWidths[kind]
+        };
+        syncingMarkerWidth = true;
+        try { MarkerWidthSlider.Value = markerWidths[kind]; }
+        finally { syncingMarkerWidth = false; }
+        e.Handled = true;
     }
     private double CurrentMarkerWidth=>markerWidths.GetValueOrDefault(markerDrag?.Kind??activeMarkerTool??markerWidthTool,60);
 
@@ -68,6 +84,7 @@ public partial class MainWindow
 
         if (CaptureMouse())
         {
+            dragNumberedArrow = kind == MarkerKind.Arrow && modifiers == ModifierKeys.Alt;
             dragArrowForm = kind == MarkerKind.Arrow
                 ? modifiers switch
                 {
@@ -489,6 +506,8 @@ public partial class MainWindow
         UpdatePastedImageAdorners();
     }
 
+    internal void RefreshArrowNumbering() => RefreshMarkerOverlay();
+
     private void RefreshMarkerOverlay(Geometry? preview = null)
     {
         UpdatePastedImageAdorners();
@@ -512,12 +531,37 @@ public partial class MainWindow
     private void DrawMarkers(DrawingContext drawing, BitmapSource bitmap, Geometry? preview)
     {
         drawing.PushClip(new RectangleGeometry(new Rect(0, 0, bitmap.Width, bitmap.Height)));
-        for(int index=0;index<markers.Count;index++)if(inlineText is null||index!=inlineTextIndex)DrawStyledMark(drawing,markers[index]);
+        int numberedCount = markers.Count(mark => mark.Definition?.NumberedArrow == true);
+        int arrowNumber = 0;
+        for (int index = 0; index < markers.Count; index++)
+        {
+            if (inlineText is not null && index == inlineTextIndex) continue;
+            if (layerRotationCenter is not null && pastedImageGesture?.Index == index)
+                DrawLayerRotationPreview(drawing, markers[index]);
+            else DrawStyledMark(drawing, markers[index]);
+            if (markers[index].Definition is { NumberedArrow: true } numbered)
+            {
+                arrowNumber++;
+                if (ViewerPreferences.NumberArrows && numberedCount > 1) DrawArrowNumber(drawing, markers[index], numbered, arrowNumber);
+            }
+        }
         if (preview is not null && markerDrag is { Kind: MarkerKind.Blur or MarkerKind.Text or MarkerKind.Crop })
             drawing.DrawGeometry(new SolidColorBrush(Color.FromArgb(60, 100, 160, 230)), new Pen(Brushes.White, 1), preview);
         else if (preview is not null)
             DrawStyledMark(drawing, new StyledMarker(preview, MarkerPaint(preview), MarkerStroke(bitmap), MarkerContrast, ShadowIntensity: markerDrag is { Kind: MarkerKind.Arrow } && SelectedArrowForm == ArrowForm.Classic ? (ArrowShadowSlider?.Value ?? 20) / 100 : 0));
         drawing.Pop();
+    }
+
+    private void DrawArrowNumber(DrawingContext drawing, StyledMarker marker, ElementDefinition definition, int number)
+    {
+        Point center = ElementPoint(definition, definition.Start);
+        double radius = Math.Max(12, marker.Width * 1.15);
+        drawing.DrawEllipse(marker.Color, new Pen(Brushes.White, Math.Max(1, radius * .08)), center, radius, radius);
+        var text = new FormattedText(number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),
+            radius * 1.15, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        drawing.DrawText(text, new Point(center.X - text.Width / 2, center.Y - text.Height / 2));
     }
 
     private static void DrawStyledMark(DrawingContext drawing, StyledMarker marker)

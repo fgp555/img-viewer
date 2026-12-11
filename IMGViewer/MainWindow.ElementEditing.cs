@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -9,7 +9,7 @@ public partial class MainWindow
 {
     private sealed record ElementDefinition(MarkerKind Kind,Rect Bounds,Point Start=default,Point End=default,Point Control=default,
         ArrowForm Form=ArrowForm.Classic,string? Text=null,double FontSize=32,double? TextWidth=null,
-        Point[]? Points=null,double[]? Pressure=null,bool Brush=false,Point Offset=default,double ScaleX=1,double ScaleY=1);
+        Point[]? Points=null,double[]? Pressure=null,bool Brush=false,Point Offset=default,double ScaleX=1,double ScaleY=1,bool NumberedArrow=false);
     private sealed record ElementEditUndo(StyledMarker[] Before,StyledMarker[] After,string Key,long Tick);
     private readonly Stack<ElementEditUndo> elementEdits=[];
     private bool syncingElementProperties;
@@ -33,7 +33,7 @@ public partial class MainWindow
         return new ElementDefinition(drag.Kind,new Rect(drag.Start,markerEnd),drag.Start,markerEnd,
             DefaultCurveControl(drag.Start,markerEnd,SelectedArrowForm==ArrowForm.Curved),SelectedArrowForm,
             Points:drag.Kind==MarkerKind.Freehand?freehandPoints.ToArray():null,
-            Pressure:drag.Kind==MarkerKind.Freehand?freehandPressure.ToArray():null,Brush:freehandBrush);
+            Pressure:drag.Kind==MarkerKind.Freehand?freehandPressure.ToArray():null,Brush:freehandBrush,NumberedArrow:drag.Kind==MarkerKind.Arrow && dragNumberedArrow);
     }
     private Geometry BuildElementGeometry(ElementDefinition def,double width)
     {
@@ -124,6 +124,9 @@ public partial class MainWindow
             FreehandProperties.Visibility=Visibility.Collapsed;
             TextProperties.Visibility=def?.Kind==MarkerKind.Text?Visibility.Visible:Visibility.Collapsed;
             BlurProperties.Visibility=Visibility.Collapsed;
+            if (mark.IsPastedImage) return;
+            // A transparent color in an older draft must not make new marks invisible.
+            if (mark.Color is SolidColorBrush { Color.A: 0 }) return;
             markerBrush=mark.Color;
             markerColorKey=mark.Color is SolidColorBrush solid?MarkerColors.Children.OfType<Button>().Where(button=>((string)button.Tag).StartsWith("#")).FirstOrDefault(button=>(Color)ColorConverter.ConvertFromString((string)button.Tag)==solid.Color)?.Tag as string??solid.Color.ToString():FindGradientKey(mark.Color);
             UpdateMarkerColorChecks();

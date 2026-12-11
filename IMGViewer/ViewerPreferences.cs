@@ -1,10 +1,32 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 
 namespace IMGViewer;
 
 internal static class ViewerPreferences
 {
     private const string SettingsKey = @"Software\IMGViewer";
+    internal static bool NumberArrows
+    {
+        get { using var settings = Registry.CurrentUser.OpenSubKey(SettingsKey); return settings?.GetValue(nameof(NumberArrows)) is not int value || value != 0; }
+        set { using var settings = Registry.CurrentUser.CreateSubKey(SettingsKey); settings.SetValue(nameof(NumberArrows), value ? 1 : 0, RegistryValueKind.DWord); }
+    }
+
+    internal static string? LastGalleryFolder
+    {
+        get { using var settings = Registry.CurrentUser.OpenSubKey(SettingsKey); return settings?.GetValue(nameof(LastGalleryFolder)) as string; }
+        set { using var settings = Registry.CurrentUser.CreateSubKey(SettingsKey); if (string.IsNullOrWhiteSpace(value)) settings.DeleteValue(nameof(LastGalleryFolder), false); else settings.SetValue(nameof(LastGalleryFolder), value, RegistryValueKind.String); }
+    }
+    internal static string? LastGalleryImage
+    {
+        get { using var settings = Registry.CurrentUser.OpenSubKey(SettingsKey); return settings?.GetValue(nameof(LastGalleryImage)) as string; }
+        set { using var settings = Registry.CurrentUser.CreateSubKey(SettingsKey); if (string.IsNullOrWhiteSpace(value)) settings.DeleteValue(nameof(LastGalleryImage), false); else settings.SetValue(nameof(LastGalleryImage), value, RegistryValueKind.String); }
+    }
+    internal static string LastGalleryTab
+    {
+        get { using var settings = Registry.CurrentUser.OpenSubKey(SettingsKey); return settings?.GetValue(nameof(LastGalleryTab)) as string ?? "folder"; }
+        set { using var settings = Registry.CurrentUser.CreateSubKey(SettingsKey); settings.SetValue(nameof(LastGalleryTab), value == "captures" ? "captures" : "folder", RegistryValueKind.String); }
+    }
+
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupValue = "IMGViewer";
 

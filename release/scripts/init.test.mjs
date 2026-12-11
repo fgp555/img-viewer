@@ -22,7 +22,9 @@ test('initializer detects WPF, preserves credentials/scripts/url and is idempote
  await initialize(undefined,root,release);const before=await readFile(join(release,'.env'),'utf8');
  await initialize(undefined,root,release);assert.equal(await readFile(join(release,'.env'),'utf8'),before);
  assert.equal(envValues(before).PROJECT,'CustomApp');assert.equal(envValues(before).STORAGE_ACCESS_KEY_ID,'test-value');assert.equal(envValues(before).STORAGE_PUBLIC_URL,'https://cdn.example.com/custom/');
- assert.equal(JSON.parse(await readFile(join(root,'package.json'))).scripts.custom,'echo test');
+ assert.equal(await readFile(join(root,'package.json'),'utf8'),JSON.stringify({scripts:{custom:'echo test'}}));
+ await rm(join(root,'package.json'));await initialize(undefined,root,release);
+ await assert.rejects(readFile(join(root,'package.json'),'utf8'),{code:'ENOENT'});
  await mkdir(join(root,'Second'));await writeFile(join(root,'Second/Other.csproj'),'<Project><UseWPF>true</UseWPF></Project>');
  assert.equal((await findWpfProjects(root)).length,2);
  await initialize(undefined,root,release);

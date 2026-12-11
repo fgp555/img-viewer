@@ -43,14 +43,9 @@ export async function initialize(projectArgument,projectRoot=root,releaseDirecto
   const configPath=resolve(releaseDirectory,'release.config.json');
   const previous=JSON.parse(await optional(configPath,'{}'));
   const settings={project:relative(releaseDirectory,project).replaceAll('\\','/'),runtime:previous.runtime??'win-x64',defaultNotes:previous.defaultNotes??'Mejoras y correcciones'};
-  const packagePath=resolve(projectRoot,'package.json');
-  const pkg=JSON.parse(await optional(packagePath,'{}'));
-  const prefix=relative(projectRoot,releaseDirectory).replaceAll('\\','/');
-  pkg.private??=true;pkg.scripts={...pkg.scripts,'wpf:init':'node '+prefix+'/scripts/init.mjs','build':'node '+prefix+'/scripts/build.mjs','deploy':'node '+prefix+'/scripts/deploy.mjs','show':'node '+prefix+'/scripts/show.mjs','test:deploy':'node --test '+prefix+'/scripts/*.test.mjs'};
   await mkdir(releaseDirectory,{recursive:true});
   await writeFile(envPath,updateEnv(envText,{PROJECT:name,STORAGE_PUBLIC_URL:base}));
   await writeFile(configPath,JSON.stringify(settings,null,2)+'\n');
-  await writeFile(packagePath,JSON.stringify(pkg,null,2)+'\n');
   // Configure the updater only if the project already contains this contract.
   const manifestPath=resolve(dirname(project),'Services/Updates/UpdateManifest.cs');
   const manifest=await optional(manifestPath);
@@ -64,7 +59,7 @@ export async function initialize(projectArgument,projectRoot=root,releaseDirecto
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const args=process.argv.slice(2);
-    if(args.length && (args.length!==2||args[0]!=='--project')) throw Error('Usage: npm run wpf:init -- --project path/to/App.csproj');
+    if(args.length && (args.length!==2||args[0]!=='--project')) throw Error('Usage: node release/scripts/init.mjs --project path/to/App.csproj');
     const result=await initialize(args[1]);console.log('Configured project: '+result.project);console.log('Downloads: '+result.publicBaseUrl);console.log('Existing credentials and public URL preserved.');
   } catch(error) {console.error(error.code?'Unable to read/write initializer files ('+error.code+').':error.message);process.exitCode=1;}
 }

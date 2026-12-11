@@ -42,7 +42,7 @@ public partial class MainWindow
         StateChanged += (_, _) => { UpdateCaptionIcon(); UpdateNativeWindowFrame(); };
         LoadGalleryFolders();
         Loaded += (_, _) => UpdateMarkerColorChecks();
-        Loaded += (_, _) => { ApplyWorkspaceLayout(); RefreshGallery(); };
+        Loaded += (_, _) => { ApplyWorkspaceLayout(); selectedGalleryFolder = ViewerPreferences.LastGalleryFolder is { } last && Directory.Exists(last) ? last : null; RefreshGallery(); };
         SizeChanged += (_, _) => ApplyWorkspaceLayout();
         galleryRefreshTimer.Tick += (_, _) =>
         {
@@ -74,7 +74,7 @@ public partial class MainWindow
         TitleBar.Visibility = ActionBar.Visibility = hideChrome ? Visibility.Collapsed : Visibility.Visible;
         UpdateWindowCornerClip();
         ApplyCompactMode();
-        BackgroundToggleButton.Visibility=IsFolderGridOpen||ActualWidth<900?Visibility.Collapsed:Visibility.Visible;
+        BackgroundToggleButton.Visibility=Visibility.Collapsed;
         BackgroundMenuItem.Visibility=IsFolderGridOpen?Visibility.Collapsed:Visibility.Visible;
         // Preserve the image's working space on compact windows, without losing panel preferences.
         bool showTools = !hideChrome && toolsOpen && ActualWidth >= 560;
@@ -323,6 +323,7 @@ public partial class MainWindow
                 "redo" => CanRedoEdit,
                 "duplicate" => HasSelectedEditableMarker,
                 "edittext" => HasSelectedEditableMarker&&markers[selectedPastedImage].Definition?.Kind==MarkerKind.Text,
+                "editbase" => CanEditBaseImage,
                 "paste" => !IsFolderGridOpen && !gridBatchInProgress,
                 "rename" => image && currentIndex >= 0,
                 "undo" => image && (markers.Count > 0 || CanUndoCrop || CanUndoPastedDelete || CanUndoElementEdit) || recycledPhotos.Count > 0,
@@ -358,6 +359,7 @@ public partial class MainWindow
             case "quickwebp": QuickConvertPhoto(".webp"); break;
             case "quickjpg": QuickConvertPhoto(".jpg"); break;
             case "copy": CopyWorkspaceImage(); break;
+            case "editbase": EditBaseImage(); break;
             case "paste": PasteClipboardImage(); break;
             case "newwindow": if(Application.Current is App viewerApp)viewerApp.OpenEmptyViewer(); break;
             case "minimize": WindowState = WindowState.Minimized; break;
@@ -444,7 +446,7 @@ public partial class MainWindow
         {
             BitmapSource rendered = inlineCropPending && ReferenceEquals(inlineCropBitmap, bitmap)
                 ? RenderInlineCrop(bitmap) : FlattenMarkers(bitmap);
-            Clipboard.SetImage(rendered);
+            Clipboard.SetImage(CompositeOnWhite(rendered));
             StatusText.Text = "Imagen copiada al portapapeles.";
             MinimizeAfterSuccessfulCopy();
         }
@@ -607,7 +609,16 @@ public partial class MainWindow
 
     private void GallerySort_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (IsLoaded) RefreshGallery();
+        if (!IsLoaded) return;
+        string? current = CurrentGridImage;
+        if (current is not null)
+        {
+            folderImages = GetOrderedFolderImages(current);
+            currentIndex = Array.FindIndex(folderImages, file => StringComparer.OrdinalIgnoreCase.Equals(file, current));
+            ShowPosition();
+            UpdateSlideShowAvailability();
+        }
+        else RefreshGallery();
     }
 
     private static GalleryPhoto[] FindGalleryPhotos(string folder, string query, int sortIndex, CancellationToken token)
@@ -715,8 +726,7 @@ public partial class MainWindow
         if (cloudView || deferImageDetails || GalleryList is null || !galleryOpen || !IsLoaded) return;
         string? current = CurrentGridImage;
         string folder = IsFolderGridOpen && !string.IsNullOrWhiteSpace(GridFolderPath.Text) ? GridFolderPath.Text :
-            current is not null ? Path.GetDirectoryName(current)! : browsedFolder ?? CapturePreferences.CaptureFolder;
-        folder = selectedGalleryFolder ?? folder;
+            selectedGalleryFolder ?? (current is not null ? Path.GetDirectoryName(current)! : browsedFolder ?? CapturePreferences.CaptureFolder);
         UpdateGalleryFolderPicker(folder);
         string query = GallerySearch.Text.Trim();
         if (query.Length > 0 && !string.IsNullOrWhiteSpace(gallerySearchRoot)) folder = gallerySearchRoot;
@@ -747,6 +757,10 @@ public partial class MainWindow
         {
             var photos = await Task.Run(() => FindGalleryPhotos(folder, query, sortIndex, token), token);
             if (token.IsCancellationRequested) return;
+            // A newer external open may have changed the active folder while this scan ran.
+            // Never let the older scan overwrite the newer folder contents.
+            if (selectedGalleryFolder is { } activeFolder &&
+                !StringComparer.OrdinalIgnoreCase.Equals(activeFolder, folder)) return;
             current = CurrentGridImage;
             syncingGallery = true;
             try
@@ -765,6 +779,27 @@ public partial class MainWindow
             GalleryList.ItemsSource = null;
             GalleryMessage.Text = "No se pudo abrir la carpeta.";
         }
+    }
+
+    private void RefreshGalleryImmediately(string folder, string? selectedPath)
+    {
+        if (GalleryList is null || !Directory.Exists(folder)) return;
+        try
+        {
+            var photos = FindGalleryPhotos(folder, string.Empty, GallerySortPicker?.SelectedIndex ?? 0, CancellationToken.None);
+            galleryLoad?.Cancel();
+            syncingGallery = true;
+            try
+            {
+                GalleryList.ItemsSource = photos;
+                GalleryList.SelectedItem = photos.FirstOrDefault(item =>
+                    StringComparer.OrdinalIgnoreCase.Equals(item.Path, selectedPath));
+            }
+            finally { syncingGallery = false; }
+            GalleryMessage.Text = $"{photos.Length} {(photos.Length == 1 ? "imagen" : "imágenes")}";
+            UpdateGalleryFolderPicker(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private void GalleryList_SelectionChanged(object sender, SelectionChangedEventArgs e)

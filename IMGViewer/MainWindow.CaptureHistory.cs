@@ -1,5 +1,6 @@
 ﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -44,6 +45,7 @@ public partial class MainWindow
     }
     private readonly ObservableCollection<SessionCapture> captureHistory = [];
     private SessionCapture? currentCapture;
+    private SessionCapture? lastViewedCapture;
     private SessionCapture? activeCapture
     {
         get => currentCapture;
@@ -123,6 +125,7 @@ public partial class MainWindow
     }
     private void ShowSessionCapture(SessionCapture capture, bool rememberSelection = true)
     {
+        lastViewedCapture = capture;
         if (rememberSelection) RememberStartupCapture(capture);
         imageOpenVersion++;
         deferImageDetails = false;
@@ -223,8 +226,38 @@ public partial class MainWindow
     {
         cloudView=false;
         historyView = ReferenceEquals(sender, GalleryCapturesTab);
+        ViewerPreferences.LastGalleryTab = historyView ? "captures" : "folder";
         UpdateHistoryView();
-        if(!historyView)RefreshGallery();
+        UpdateViewerToolbar();
+        if(historyView)
+        {
+            if (IsFolderGridOpen) CloseFolderGrid();
+            SessionCapture? capture = lastViewedCapture is { } last && captureHistory.Contains(last) ? last : captureHistory.FirstOrDefault();
+            if (capture is not null) RestoreCaptureSelection(capture);
+        }
+        else
+        {
+            if (folderContextBeforeCapture.Length > 0)
+            {
+                folderImages = folderContextBeforeCapture.Where(File.Exists).ToArray();
+                currentIndex = folderSelectionBeforeCapture is null
+                    ? -1
+                    : Array.FindIndex(folderImages, path => StringComparer.OrdinalIgnoreCase.Equals(path, folderSelectionBeforeCapture));
+                folderContextBeforeCapture = [];
+                folderSelectionBeforeCapture = null;
+                selectedGalleryFolder = folderContextPathBeforeCapture;
+                folderContextPathBeforeCapture = null;
+                gallerySignature = null;
+                RefreshGallery(true);
+                if (currentIndex >= 0) GalleryList.SelectedIndex = currentIndex;
+            }
+            else RefreshGallery();
+            if (ViewerPreferences.LastGalleryImage is { } lastImage && File.Exists(lastImage) &&
+                !StringComparer.OrdinalIgnoreCase.Equals(CurrentGridImage, lastImage))
+            {
+                OpenImage(lastImage, rememberSelection: false);
+            }
+        }
     }
     private void UpdateHistoryView()
     {

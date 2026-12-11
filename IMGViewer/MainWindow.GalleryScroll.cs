@@ -53,15 +53,19 @@ public partial class MainWindow
     {
         Dispatcher.InvokeAsync(() => {
             if(galleryRenamePhoto is not null || !GalleryList.IsVisible || !ReferenceEquals(GalleryList.SelectedItem,photo)) return;
-            if(GalleryChild<ScrollViewer>(GalleryList) is not { } scroll) return;
-            if(GalleryList.ItemContainerGenerator.ContainerFromItem(photo) is not FrameworkElement tile)
-            { StopGalleryScroll(); GalleryList.ScrollIntoView(photo); return; }
-            Rect bounds=tile.TransformToAncestor(scroll).TransformBounds(new Rect(tile.RenderSize));
-            double target=scroll.VerticalOffset;
-            if(bounds.Height>scroll.ViewportHeight) { if(bounds.Top<0 || bounds.Top>scroll.ViewportHeight) target+=bounds.Top; }
-            else if(bounds.Top<0) target+=bounds.Top;
-            else if(bounds.Bottom>scroll.ViewportHeight) target+=bounds.Bottom-scroll.ViewportHeight;
-            if(Math.Abs(target-scroll.VerticalOffset)>0.5) AnimateGalleryScroll(scroll,target);
+            StopGalleryScroll();
+            GalleryList.ScrollIntoView(photo);
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!GalleryList.IsVisible || !ReferenceEquals(GalleryList.SelectedItem, photo) ||
+                    GalleryChild<ScrollViewer>(GalleryList) is not { } scroll ||
+                    GalleryList.ItemContainerGenerator.ContainerFromItem(photo) is not FrameworkElement tile)
+                    return;
+
+                Rect bounds = tile.TransformToAncestor(scroll).TransformBounds(new Rect(tile.RenderSize));
+                double target = scroll.VerticalOffset + bounds.Top + bounds.Height / 2 - scroll.ViewportHeight / 2;
+                scroll.ScrollToVerticalOffset(Math.Clamp(target, 0, scroll.ScrollableHeight));
+            }, DispatcherPriority.Loaded);
         },DispatcherPriority.Loaded);
     }
 }

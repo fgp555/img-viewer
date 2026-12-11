@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -54,13 +54,18 @@ internal sealed class CaptureThumbnailWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(imageButton,"Abrir captura en IMG Viewer");
         imageButton.Click+=(_,_)=>{Close();open();};
         var actions=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4)};
-        void Add(string icon,string label,Action action)
+        Button Add(string icon,string label,Action action, bool closeImmediately = false)
         {
             var button=new Button {Style=actionStyle,Width=32,Height=32,Margin=new Thickness(2,0,2,0),Background=Brushes.Transparent,Foreground=Brushes.White,ToolTip=label,
                 Content=new TextBlock {Text=icon,Width=20,Height=20,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center,FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),FontSize=16,Foreground=Brushes.White,RenderTransform=new TranslateTransform(0,1.5)}};
             System.Windows.Automation.AutomationProperties.SetName(button,label);
             button.Click+=(_,_)=>{
-                try {action();CloseAfterAction();}
+                try
+                {
+                    action();
+                    if (closeImmediately) return;
+                    CloseAfterAction();
+                }
                 catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ExternalException or InvalidOperationException or ArgumentException or NotSupportedException or System.ComponentModel.Win32Exception)
                 {
                     button.ToolTip="No se pudo completar la acción. Inténtalo de nuevo.";
@@ -71,11 +76,23 @@ internal sealed class CaptureThumbnailWindow : Window
                 if(!actionCompleted){elapsed.Restart();if(IsMouseOver)elapsed.Stop();}
             };
             actions.Children.Add(button);
+            return button;
         }
         Add("\uE8C8","Copiar imagen",()=>Clipboard.SetImage(bitmap));
-        Add("\uE71B","Guardar y copiar ruta local",()=>Clipboard.SetText(save()));
-        Add("\uE74E","Guardar captura",()=>save());
-        Add("\uE711","Cerrar miniatura (conservar historial)",()=>{});
+        Button? saveButton = null;
+        saveButton = Add("\uE74E","Guardar captura",()=>
+        {
+            string path = save();
+            if (saveButton is null) return;
+            var link = (TextBlock)saveButton.Content;
+            link.Text = "\uE71B";
+            saveButton.ToolTip = "Copiar ruta local";
+            System.Windows.Automation.AutomationProperties.SetName(saveButton,"Copiar ruta local");
+            saveButton.Click -= SaveButtonCopyPath;
+            saveButton.Click += SaveButtonCopyPath;
+            void SaveButtonCopyPath(object? _, RoutedEventArgs __) => Clipboard.SetText(path);
+        });
+        Add("\uE711","Cerrar miniatura (conservar historial)",Close, closeImmediately: true);
         var menu=new ContextMenu();
         var folderItem=new MenuItem {Header="Guardar y abrir carpeta"};
         folderItem.Click+=(_,_)=>{

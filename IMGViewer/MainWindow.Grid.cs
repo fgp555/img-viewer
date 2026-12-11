@@ -23,6 +23,11 @@ public partial class MainWindow
 
     private void ToggleFolderGrid()
     {
+        if (cloudView)
+        {
+            if (IsFolderGridOpen) CloseFolderGrid();
+            return;
+        }
         if (IsFolderGridOpen)
         {
             CloseFolderGrid();

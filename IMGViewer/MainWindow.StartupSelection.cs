@@ -35,7 +35,7 @@ public partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
 
         var latest = captureHistory.FirstOrDefault();
-        if (selection is [string captureId] && Guid.TryParseExact(captureId, "N", out var id))
+        if (ViewerPreferences.LastGalleryTab == "captures" && selection is [string captureId] && Guid.TryParseExact(captureId, "N", out var id))
         {
             var selected = captureHistory.FirstOrDefault(capture => capture.DraftId == id) ?? latest;
             if (selected is not null && CanRestoreCaptureSelection())
@@ -54,7 +54,14 @@ public partial class MainWindow
             if (StringComparer.OrdinalIgnoreCase.Equals(CurrentGridImage, path)) return;
         }
 
-        if (latest is not null && CanRestoreCaptureSelection())
+        if (ViewerPreferences.LastGalleryTab == "folder" && ViewerPreferences.LastGalleryImage is { } lastImage &&
+            File.Exists(lastImage) && IsSupportedImage(lastImage))
+        {
+            OpenImage(lastImage, rememberSelection: false);
+            return;
+        }
+
+        if (ViewerPreferences.LastGalleryTab == "captures" && latest is not null && CanRestoreCaptureSelection())
             RestoreCaptureSelection(latest);
     }
 

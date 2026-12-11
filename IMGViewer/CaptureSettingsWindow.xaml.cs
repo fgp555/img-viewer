@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -51,10 +51,26 @@ public partial class CaptureSettingsWindow : Window
         CursorScopePicker.SelectionChanged += CursorScopePicker_SelectionChanged;
         CopyCapturesToClipboard.IsChecked = ViewerPreferences.CopyCapturesToClipboard;
         MinimizeAfterCopy.IsChecked = ViewerPreferences.MinimizeAfterCopy;
+        NumberArrows.IsChecked = ViewerPreferences.NumberArrows;
         CloseToTray.IsChecked = ViewerPreferences.CloseToTray;
         StartWithWindows.IsChecked = ViewerPreferences.StartWithWindows;
         FolderPath.Text = CapturePreferences.CaptureFolder;
         InitializeCloudSettings();
+    }
+
+    private void NumberArrows_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ViewerPreferences.NumberArrows = NumberArrows.IsChecked == true;
+            (Owner as MainWindow)?.RefreshArrowNumbering();
+            SettingsStatus.Text = "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            NumberArrows.IsChecked = ViewerPreferences.NumberArrows;
+            SettingsStatus.Text = "No se pudo guardar la preferencia.";
+        }
     }
 
     private void AutoSaveCaptures_Click(object sender, RoutedEventArgs e)
@@ -121,7 +137,7 @@ public partial class CaptureSettingsWindow : Window
     {
         if (SettingsNavigation is null || SettingsNoResults is null) return;
         string query = SettingsSearch.Text.Trim();
-        var keywords = new Dictionary<string,string> { ["general"]="General inicio Windows bandeja cerrar segundo plano minimizar copiar portapapeles", ["captures"]="Capturas carpeta guardar descargas portapapeles copiar atajo teclado Impr Pant botón flotante cámara", ["gallery"]="Galería columnas cuadrícula imágenes fila", ["cloud"]="Nube cloud R2 bucket subir conexión credenciales enlace remoto", ["formats"]="Formatos tipos archivos jpg jpeg png bmp svg webp predeterminado default Windows asociaciones", ["cursor"]="Cursor mouse ocultar inactividad segundos alcance", ["about"]="Acerca versión página web IMG Viewer" };
+        var keywords = new Dictionary<string,string> { ["general"]="General inicio Windows bandeja cerrar segundo plano minimizar copiar portapapeles flechas numeración marcar", ["captures"]="Capturas carpeta guardar descargas portapapeles copiar atajo teclado Impr Pant botón flotante cámara", ["gallery"]="Galería columnas cuadrícula imágenes fila", ["cloud"]="Nube cloud R2 bucket subir conexión credenciales enlace remoto", ["formats"]="Formatos tipos archivos jpg jpeg png bmp svg webp predeterminado default Windows asociaciones", ["cursor"]="Cursor mouse ocultar inactividad segundos alcance", ["about"]="Acerca versión página web IMG Viewer" };
         foreach (var item in SettingsNavigation.Items.OfType<System.Windows.Controls.ListBoxItem>())
             item.Visibility = keywords[(string)item.Tag].Contains(query, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
         var visible = SettingsNavigation.Items.OfType<System.Windows.Controls.ListBoxItem>().Where(item => item.Visibility == Visibility.Visible).ToArray();

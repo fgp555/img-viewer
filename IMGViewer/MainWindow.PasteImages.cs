@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -13,6 +13,11 @@ public partial class MainWindow
     private System.Windows.Shapes.Line? pastedGuideX,pastedGuideY;
     private int selectedPastedImage=-1;
     private BitmapSource? pastedAdornerBase;
+    private sealed record ImageFootprint(Rect Bounds);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BitmapSource, ImageFootprint> imageFootprints = new();
+    private Vector pastedMoveDelta;
+    private Point pastedMovePointer;
+    private bool croppingPastedImage;
     private (int Index,StyledMarker Before,Thumb Thumb)? pastedImageGesture;
     private sealed record PastedTransformUndo(int Index,int Count,StyledMarker Before,StyledMarker After, BitmapSource? CanvasBefore=null, StyledMarker[]? MarksBefore=null, bool PixelEdit=false);
     private readonly Stack<PastedTransformUndo> pastedTransformUndo=[];
@@ -51,6 +56,52 @@ public partial class MainWindow
         catch(Exception ex) when(ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException or NotSupportedException)
         {StatusText.Text="No se pudo pegar la imagen. Inténtalo de nuevo.";}
     }
+    private bool CanEditBaseImage => !IsFolderGridOpen && Photo.Source is BitmapSource bitmap &&
+        (!imageFootprints.TryGetValue(bitmap, out var footprint) || footprint.Bounds.Width > 0);
+
+    private void EditBaseImage()
+    {
+        if (!CanEditBaseImage || Photo.Source is not BitmapSource bitmap) return;
+        EndInlineText(true);
+        CancelInlineCrop();
+
+        var bounds = new Rect(0, 0, bitmap.Width, bitmap.Height);
+        BitmapSource layer = bitmap;
+        if (imageFootprints.TryGetValue(bitmap, out var footprint))
+        {
+            bounds = footprint.Bounds;
+            double sx = bitmap.PixelWidth / bitmap.Width, sy = bitmap.PixelHeight / bitmap.Height;
+            int x = Math.Clamp((int)Math.Round(bounds.X * sx), 0, bitmap.PixelWidth - 1);
+            int y = Math.Clamp((int)Math.Round(bounds.Y * sy), 0, bitmap.PixelHeight - 1);
+            int width = Math.Clamp((int)Math.Round(bounds.Width * sx), 1, bitmap.PixelWidth - x);
+            int height = Math.Clamp((int)Math.Round(bounds.Height * sy), 1, bitmap.PixelHeight - y);
+            layer = new CroppedBitmap(bitmap, new Int32Rect(x, y, width, height));
+            layer.Freeze();
+        }
+
+        var backing = new RenderTargetBitmap(bitmap.PixelWidth, bitmap.PixelHeight,
+            bitmap.DpiX, bitmap.DpiY, PixelFormats.Pbgra32);
+        backing.Freeze();
+        imageFootprints.Add(backing, new ImageFootprint(new Rect(0, 0, 0, 0)));
+
+        var previous = markers.ToArray();
+        var geometry = new RectangleGeometry(bounds);
+        geometry.Freeze();
+        var baseLayer = new StyledMarker(geometry, Brushes.Transparent, 1, false,
+            Patch: layer, PatchBounds: bounds, IsPastedImage: true);
+        markers.Insert(0, baseLayer);
+        pastedAdornerBase = backing;
+        Photo.Source = backing;
+        pastedTransformUndo.Push(new(0, markers.Count, baseLayer, baseLayer, bitmap, previous, hasPixelEdit));
+        hasPixelEdit = true;
+        SelectElementMoveTool();
+        selectedPastedImage = 0;
+        RefreshMarkerOverlay();
+        UpdateMetadataFooter();
+        UpdatePendingSaveIndicator();
+        StatusText.Text = "Imagen original seleccionada · Arrastra para mover · Ctrl + esquina para recortar.";
+    }
+
     private void AddPastedImage(BitmapSource image)
     {
         EndInlineText(true);CancelInlineCrop();SetSlideShowPlaying(false);
@@ -62,12 +113,12 @@ public partial class MainWindow
             StatusText.Text="Imagen pegada como base · Ctrl + V añade otra imagen.";
             return;
         }
-        double scale=Math.Min(1,Math.Min(bitmap.PixelWidth*0.65/image.PixelWidth,bitmap.PixelHeight*0.65/image.PixelHeight));
-        double width=image.PixelWidth*scale*bitmap.Width/bitmap.PixelWidth,height=image.PixelHeight*scale*bitmap.Height/bitmap.PixelHeight;
-        var bounds=new Rect((bitmap.Width-width)/2,(bitmap.Height-height)/2,width,height);
+        double sx = bitmap.Width / bitmap.PixelWidth, sy = bitmap.Height / bitmap.PixelHeight;
+        var bounds = new Rect(50 * sx, 50 * sy, image.PixelWidth * sx, image.PixelHeight * sy);
         var geometry=new RectangleGeometry(bounds);geometry.Freeze();
         markers.Add(new StyledMarker(geometry,Brushes.Transparent,1,false,Patch:image,PatchBounds:bounds,IsPastedImage:true));
         pastedAdornerBase=bitmap;selectedPastedImage=markers.Count-1;
+        if (!CommitPastedPlacement(selectedPastedImage, before: null)) return;
         SelectElementMoveTool();RefreshMarkerOverlay();UpdatePendingSaveIndicator();
         StatusText.Text="Imagen pegada · Arrastra para mover · Esquinas para redimensionar · Ctrl + Z deshace.";
     }
@@ -80,8 +131,13 @@ public partial class MainWindow
     private bool IsPastedImageThumb(DependencyObject? source)=>GalleryAncestor<Thumb>(source) is { } thumb && PastedImagesCanvas.Children.Contains(thumb);
     private void UpdatePastedHitTesting()
     {
-        if(PastedImagesCanvas is not null && pastedImageGesture is null)
-            PastedImagesCanvas.IsHitTestVisible=inlineText is null && (Keyboard.Modifiers==ModifierKeys.None || Keyboard.Modifiers==ModifierKeys.Shift) && activeMarkerTool is null && !panTool;
+        if (PastedImagesCanvas is null || pastedImageGesture is not null) return;
+        bool control = Keyboard.Modifiers == ModifierKeys.Control;
+        bool crop = control && HasSelectedEditableMarker && markers[selectedPastedImage].IsPastedImage;
+        PastedImagesCanvas.IsHitTestVisible = inlineText is null && activeMarkerTool is null && !panTool &&
+            (Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift || crop);
+        foreach (var body in pastedImageBodies.Values)
+            body.IsHitTestVisible = !control;
     }
     protected override void OnPreviewKeyUp(KeyEventArgs e)
     {
@@ -97,7 +153,7 @@ public partial class MainWindow
         if(!visible)return;
         if(!pastedImageBodies.Keys.SequenceEqual(indices))
         {
-            PastedImagesCanvas.Children.Clear();pastedImageBodies.Clear();pastedImageCorners.Clear();
+            PastedImagesCanvas.Children.Clear();pastedImageBodies.Clear();pastedImageCorners.Clear();layerRotationHandles.Clear();
             foreach(int index in indices)
             {
                 int imageIndex=index;var body=NewPastedThumb(Cursors.SizeAll,"Seleccionar y mover elemento · Supr elimina");
@@ -106,7 +162,7 @@ public partial class MainWindow
                     {e.Handled=true;selectedPastedImage=imageIndex;EditSelectedText();}
                 };
                 body.DragStarted+=(_,_)=>BeginPastedImageGesture(imageIndex,body);
-                body.DragDelta+=(_,args)=>ChangePastedImage(imageIndex,null,args.HorizontalChange,args.VerticalChange);
+                body.DragDelta+=(_,_)=>MovePastedImageAt(imageIndex, Mouse.GetPosition(PhotoViewport));
                 body.DragCompleted+=(_,args)=>CompletePastedImageGesture(args.Canceled);
                 if(markers[imageIndex].IsPastedImage)AddPastedPlacementMenu(body,imageIndex);
                 pastedImageBodies.Add(index,body);PastedImagesCanvas.Children.Add(body);
@@ -119,10 +175,18 @@ public partial class MainWindow
             {
                 string edge=corner;var handle=NewPastedThumb(edge is "nw" or "se"?Cursors.SizeNWSE:Cursors.SizeNESW,"Redimensionar elemento · Shift conserva proporciones");handle.Width=handle.Height=10;
                 var visual=new FrameworkElementFactory(typeof(Border));visual.SetValue(Border.BackgroundProperty,Brushes.White);visual.SetValue(Border.BorderBrushProperty,Brushes.Black);visual.SetValue(Border.BorderThicknessProperty,new Thickness(1));handle.Template=new ControlTemplate(typeof(Thumb)){VisualTree=visual};
-                handle.DragStarted+=(_,_)=>BeginPastedImageGesture(selectedPastedImage,handle);
-                handle.DragDelta+=(_,args)=>ChangePastedImage(selectedPastedImage,edge,args.HorizontalChange,args.VerticalChange);
+                handle.DragStarted+=(_,_)=> {
+                    BeginPastedImageGesture(selectedPastedImage,handle);
+                    croppingPastedImage = Keyboard.Modifiers == ModifierKeys.Control &&
+                        pastedImageGesture?.Before.IsPastedImage == true;
+                };
+                handle.DragDelta+=(_,args)=> {
+                    if (croppingPastedImage) CropPastedImageAt(edge, Mouse.GetPosition(PhotoViewport));
+                    else ChangePastedImage(selectedPastedImage,edge,args.HorizontalChange,args.VerticalChange);
+                };
                 handle.DragCompleted+=(_,args)=>CompletePastedImageGesture(args.Canceled);
                 pastedImageCorners.Add(corner,handle);PastedImagesCanvas.Children.Add(handle);
+                CreateLayerRotationHandle(corner);
             }
         }
         if(!indices.Contains(selectedPastedImage)||activeMarkerTool is not null||panTool)selectedPastedImage=-1;
@@ -138,9 +202,11 @@ public partial class MainWindow
         {
             entry.Value.Visibility=selected&&(!arrow||entry.Key is "nw" or "se")?Visibility.Visible:Visibility.Collapsed;
             entry.Value.Cursor=arrow?Cursors.Cross:entry.Key is "nw" or "se"?Cursors.SizeNWSE:Cursors.SizeNESW;
-            string label=arrow?(entry.Key=="nw"?"Mover cola de la flecha":"Mover punta de la flecha"):"Redimensionar elemento · Shift conserva proporciones";
+            string label=arrow?(entry.Key=="nw"?"Mover cola de la flecha":"Mover punta de la flecha"):selected&&markers[selectedPastedImage].IsPastedImage?"Redimensionar imagen · Ctrl + arrastrar recorta":"Redimensionar elemento · Shift conserva proporciones";
             entry.Value.ToolTip=label;System.Windows.Automation.AutomationProperties.SetName(entry.Value,label);
         }
+        foreach (var handle in layerRotationHandles.Values)
+            handle.Visibility = selected && markers[selectedPastedImage].IsPastedImage ? Visibility.Visible : Visibility.Collapsed;
         if(selected)
         {
             var bounds=PastedImageViewBounds(EditableMarkerBounds(markers[selectedPastedImage]));PositionPastedControl(pastedImageFrame,bounds);
@@ -155,6 +221,11 @@ public partial class MainWindow
                     x=screen.X;y=screen.Y;
                 }
                 Canvas.SetLeft(entry.Value,Math.Clamp(x-5,0,Math.Max(0,PhotoViewport.ActualWidth-10)));Canvas.SetTop(entry.Value,Math.Clamp(y-5,0,Math.Max(0,PhotoViewport.ActualHeight-10)));
+                var rotationHandle = layerRotationHandles[entry.Key];
+                double left = x + (entry.Key.Contains('w') ? -21 : 7);
+                double top = y + (entry.Key.Contains('n') ? -21 : 7);
+                Canvas.SetLeft(rotationHandle, left);
+                Canvas.SetTop(rotationHandle, top);
             }
         }
         UpdatePastedGuides();UpdatePastedHitTesting();
@@ -203,8 +274,54 @@ public partial class MainWindow
     private void BeginPastedImageGesture(int index,Thumb thumb)
     {
         if(index<0||index>=markers.Count)return;
-        selectedPastedImage=index;pastedImageBodies[index].Background=markers[index].Patch is {} patch?new ImageBrush(patch) {Stretch=Stretch.Fill}:Brushes.Transparent;pastedImageGesture=(index,markers[index],thumb);Keyboard.Focus(this);UpdatePastedImageAdorners();UpdateCurveHandle();UpdateToolbarActions();SyncSelectedElementProperties();
+        pastedMoveDelta = default;
+        croppingPastedImage = false;
+        pastedMovePointer = Mouse.GetPosition(PhotoViewport);
+        selectedPastedImage=index;pastedImageBodies[index].Background=ReferenceEquals(thumb,pastedImageBodies[index])&&markers[index].Patch is {} patch?new ImageBrush(patch) {Stretch=Stretch.Fill}:Brushes.Transparent;pastedImageGesture=(index,markers[index],thumb);Keyboard.Focus(this);UpdatePastedImageAdorners();UpdateCurveHandle();UpdateToolbarActions();SyncSelectedElementProperties();
     }
+    private void MovePastedImageAt(int index, Point pointer)
+    {
+        // The thumb moves when it snaps. Measure pointer motion in the fixed viewport.
+        Vector movement = pointer - pastedMovePointer;
+        pastedMovePointer = pointer;
+        if (movement.LengthSquared > 0)
+            ChangePastedImage(index, null, movement.X, movement.Y);
+    }
+
+    private void CropPastedImageAt(string corner, Point pointer)
+    {
+        if (pastedImageGesture is not { } gesture || gesture.Index >= markers.Count ||
+            gesture.Before.Patch is not { } source) return;
+
+        Rect original = gesture.Before.PatchBounds;
+        Rect screen = PastedImageViewBounds(original);
+        if (screen.Width <= 0 || screen.Height <= 0) return;
+        Vector delta = pointer - pastedMovePointer;
+        int dx = (int)Math.Round(delta.X * source.PixelWidth / screen.Width);
+        int dy = (int)Math.Round(delta.Y * source.PixelHeight / screen.Height);
+        bool west = corner.Contains('w'), north = corner.Contains('n');
+        int left = west ? Math.Clamp(dx, 0, source.PixelWidth - 1) : 0;
+        int top = north ? Math.Clamp(dy, 0, source.PixelHeight - 1) : 0;
+        int right = west ? source.PixelWidth : Math.Clamp(source.PixelWidth + dx, 1, source.PixelWidth);
+        int bottom = north ? source.PixelHeight : Math.Clamp(source.PixelHeight + dy, 1, source.PixelHeight);
+
+        if (left == 0 && top == 0 && right == source.PixelWidth && bottom == source.PixelHeight)
+        {
+            markers[gesture.Index] = gesture.Before;
+        }
+        else
+        {
+            double sx = original.Width / source.PixelWidth, sy = original.Height / source.PixelHeight;
+            var bounds = new Rect(original.X + left * sx, original.Y + top * sy, (right - left) * sx, (bottom - top) * sy);
+            var cropped = new CroppedBitmap(source, new Int32Rect(left, top, right - left, bottom - top));
+            cropped.Freeze();
+            var geometry = new RectangleGeometry(bounds);
+            geometry.Freeze();
+            markers[gesture.Index] = gesture.Before with { Patch = cropped, PatchBounds = bounds, Geometry = geometry };
+        }
+        RefreshMarkerOverlay();
+    }
+
     private void ChangePastedImage(int index,string? corner,double horizontal,double vertical)
     {
         if(index<0||index>=markers.Count||Photo.Source is not BitmapSource bitmap)return;
@@ -232,13 +349,22 @@ public partial class MainWindow
         Rect bounds=mark.PatchBounds;
         if(corner is null)
         {
-            double x=bounds.X+dx,y=bounds.Y+dy;
-            double toleranceX=5*bitmap.Width/view.Width,toleranceY=5*bitmap.Height/view.Height;
-            foreach(double target in new[]{-bounds.Width,0.0,bitmap.Width-bounds.Width,bitmap.Width})
-                if(Math.Abs(x-target)<toleranceX){x=target;break;}
-            foreach(double target in new[]{-bounds.Height,0.0,bitmap.Height-bounds.Height,bitmap.Height})
-                if(Math.Abs(y-target)<toleranceY){y=target;break;}
-            bounds=new Rect(x,y,bounds.Width,bounds.Height);
+            if (pastedImageGesture is { } gesture && gesture.Index == index)
+            {
+                pastedMoveDelta += new Vector(dx, dy);
+                bounds = gesture.Before.PatchBounds;
+                bounds.Offset(pastedMoveDelta);
+            }
+            else bounds.Offset(dx, dy);
+
+            Rect baseBounds = imageFootprints.TryGetValue(bitmap, out var footprint)
+                ? footprint.Bounds : new Rect(0, 0, bitmap.Width, bitmap.Height);
+            var targets = markers.Where((item, i) => i != index && item.IsPastedImage)
+                .Select(item => item.PatchBounds).Prepend(baseBounds);
+            double toleranceX = 8 * bitmap.Width / view.Width, toleranceY = 8 * bitmap.Height / view.Height;
+            var joined = SnapPastedBounds(bounds, targets, toleranceX, toleranceY);
+            bounds = AlignPastedToFrame(joined.Bounds, joined.Axis, new Rect(0, 0, bitmap.Width, bitmap.Height), baseBounds,
+                toleranceX, toleranceY);
         }
         else
         {
@@ -252,9 +378,57 @@ public partial class MainWindow
         }
         var geometry=new RectangleGeometry(bounds);geometry.Freeze();markers[index]=mark with {Geometry=geometry,PatchBounds=bounds};RefreshMarkerOverlay();
     }
+    private static (Rect Bounds, Orientation? Axis) SnapPastedBounds(Rect bounds, IEnumerable<Rect> targets, double toleranceX, double toleranceY)
+    {
+        double? snapX = null, snapY = null;
+        foreach (Rect target in targets)
+        {
+            if (bounds.Top < target.Bottom && bounds.Bottom > target.Top)
+            {
+                Consider(target.Right - bounds.Left, ref snapX, toleranceX);
+                Consider(target.Left - bounds.Right, ref snapX, toleranceX);
+            }
+
+            if (bounds.Left < target.Right && bounds.Right > target.Left)
+            {
+                Consider(target.Bottom - bounds.Top, ref snapY, toleranceY);
+                Consider(target.Top - bounds.Bottom, ref snapY, toleranceY);
+            }
+        }
+        // Use one shared edge. A diagonal snap could pull the layer away from that edge.
+        if (snapX is double x && (snapY is null || Math.Abs(x) / toleranceX <= Math.Abs(snapY.Value) / toleranceY))
+            return (new Rect(bounds.X + x, bounds.Y, bounds.Width, bounds.Height), Orientation.Horizontal);
+        if (snapY is double y)
+            return (new Rect(bounds.X, bounds.Y + y, bounds.Width, bounds.Height), Orientation.Vertical);
+        return (bounds, null);
+
+        static void Consider(double delta, ref double? best, double tolerance)
+        {
+            if (Math.Abs(delta) <= tolerance && (best is null || Math.Abs(delta) < Math.Abs(best.Value)))
+                best = delta;
+        }
+    }
+
+    private static Rect AlignPastedToFrame(Rect joined, Orientation? axis, Rect frame, Rect photo, double toleranceX, double toleranceY)
+    {
+        // A join takes priority on its axis. The other axis can still align to the frame.
+        double Align(double a, double b, double first, double last, double innerFirst, double innerLast, double tolerance)
+        {
+            double delta = new[] { first - a, last - b, innerFirst - a, innerLast - b }.MinBy(Math.Abs);
+            return Math.Abs(delta) <= tolerance ? delta : 0;
+        }
+
+        double x = axis != Orientation.Horizontal
+            ? Align(joined.Left, joined.Right, frame.Left, frame.Right, photo.Left, photo.Right, toleranceX) : 0;
+        double y = axis != Orientation.Vertical
+            ? Align(joined.Top, joined.Bottom, frame.Top, frame.Bottom, photo.Top, photo.Bottom, toleranceY) : 0;
+        joined.Offset(x, y);
+        return joined;
+    }
+
     private void CompletePastedImageGesture(bool canceled)
     {
-        if(pastedImageGesture is not { } gesture)return;pastedImageGesture=null;
+        if(pastedImageGesture is not { } gesture)return;pastedImageGesture=null;croppingPastedImage=false;
         if(gesture.Index>=markers.Count)return;
         pastedImageBodies[gesture.Index].Background=Brushes.Transparent;
         var after=markers[gesture.Index];
@@ -291,17 +465,44 @@ public partial class MainWindow
         if(pastedGuideX is null||pastedGuideY is null)return;
         pastedGuideX.Visibility=pastedGuideY.Visibility=Visibility.Collapsed;
         if(pastedImageGesture is not {} gesture||Photo.Source is not BitmapSource bitmap)return;
-        var bounds=EditableMarkerBounds(markers[gesture.Index]);var full=PastedImageViewBounds(new Rect(0,0,bitmap.Width,bitmap.Height));
-        foreach(double edge in new[]{0.0,bitmap.Width})
-            if(Math.Abs(bounds.Left-edge)<0.001||Math.Abs(bounds.Right-edge)<0.001)
+        var bounds = EditableMarkerBounds(markers[gesture.Index]);
+        var frame = new Rect(0, 0, bitmap.Width, bitmap.Height);
+        var targets = markers.Where((item, index) => index != gesture.Index && item.IsPastedImage)
+            .Select(item => item.PatchBounds).Prepend(frame);
+        if (imageFootprints.TryGetValue(bitmap, out var footprint))
+            targets = targets.Prepend(footprint.Bounds);
+
+        foreach (Rect target in targets)
+        {
+            Rect view = PastedImageViewBounds(target);
+            if (pastedGuideX.Visibility != Visibility.Visible)
             {
-                pastedGuideX.X1=pastedGuideX.X2=edge==0?full.Left:full.Right;pastedGuideX.Y1=0;pastedGuideX.Y2=PhotoViewport.ActualHeight;pastedGuideX.Visibility=Visibility.Visible;break;
+                double? x = Touches(bounds.Left, bounds.Right, target.Left) ? view.Left :
+                    Touches(bounds.Left, bounds.Right, target.Right) ? view.Right : null;
+                if (x is double guideX)
+                {
+                    pastedGuideX.X1 = pastedGuideX.X2 = guideX;
+                    pastedGuideX.Y1 = 0;
+                    pastedGuideX.Y2 = PhotoViewport.ActualHeight;
+                    pastedGuideX.Visibility = Visibility.Visible;
+                }
             }
-        foreach(double edge in new[]{0.0,bitmap.Height})
-            if(Math.Abs(bounds.Top-edge)<0.001||Math.Abs(bounds.Bottom-edge)<0.001)
+            if (pastedGuideY.Visibility != Visibility.Visible)
             {
-                pastedGuideY.Y1=pastedGuideY.Y2=edge==0?full.Top:full.Bottom;pastedGuideY.X1=0;pastedGuideY.X2=PhotoViewport.ActualWidth;pastedGuideY.Visibility=Visibility.Visible;break;
+                double? y = Touches(bounds.Top, bounds.Bottom, target.Top) ? view.Top :
+                    Touches(bounds.Top, bounds.Bottom, target.Bottom) ? view.Bottom : null;
+                if (y is double guideY)
+                {
+                    pastedGuideY.Y1 = pastedGuideY.Y2 = guideY;
+                    pastedGuideY.X1 = 0;
+                    pastedGuideY.X2 = PhotoViewport.ActualWidth;
+                    pastedGuideY.Visibility = Visibility.Visible;
+                }
             }
+        }
+
+        static bool Touches(double first, double last, double edge) =>
+            Math.Abs(first - edge) < 0.001 || Math.Abs(last - edge) < 0.001;
     }
     private void AddPastedPlacementMenu(Thumb body,int index)
     {
@@ -324,26 +525,42 @@ public partial class MainWindow
         markers[index]=before with {Geometry=geometry,PatchBounds=bounds};selectedPastedImage=index;
         CommitPastedPlacement(index,before);RefreshMarkerOverlay();UpdatePendingSaveIndicator();
     }
-    private void CommitPastedPlacement(int index,StyledMarker before)
+    private bool CommitPastedPlacement(int index,StyledMarker? before)
     {
         var bitmap=(BitmapSource)Photo.Source;
-        Rect union=new Rect(0,0,bitmap.Width,bitmap.Height);
-        foreach(var mark in markers.Where(m=>m.IsPastedImage))union.Union(mark.PatchBounds);
-        if(union.Left>=-0.0001 && union.Top>=-0.0001 && union.Right<=bitmap.Width+0.0001 && union.Bottom<=bitmap.Height+0.0001)
-        {pastedTransformUndo.Push(new(index,markers.Count,before,markers[index]));return;}
+        bool hasFootprint = imageFootprints.TryGetValue(bitmap, out var footprint);
+        Rect baseBounds = footprint?.Bounds ?? new Rect(0, 0, bitmap.Width, bitmap.Height);
+        Rect union = baseBounds.Width == 0 ? Rect.Empty : baseBounds;
+        foreach (var mark in markers)
+        {
+            if (mark.IsPastedImage)
+                union.Union(mark.PatchBounds);
+            else if (hasFootprint)
+            {
+                // Include the actual drawing bounds so trimming preserves outlines and shadows.
+                var annotation = new DrawingVisual();
+                using (var drawing = annotation.RenderOpen()) DrawStyledMark(drawing, mark);
+                union.Union(annotation.ContentBounds);
+            }
+        }
+
         double sx=bitmap.PixelWidth/bitmap.Width,sy=bitmap.PixelHeight/bitmap.Height;
-        double left=Math.Floor(union.Left*sx+0.000001)/sx,top=Math.Floor(union.Top*sy+0.000001)/sy;
-        int width=(int)Math.Ceiling((union.Right-left)*sx-0.000001),height=(int)Math.Ceiling((union.Bottom-top)*sy-0.000001);
+        double left=Math.Floor(union.Left*sx+0.0001)/sx,top=Math.Floor(union.Top*sy+0.0001)/sy;
+        int width=(int)Math.Ceiling((union.Right-left)*sx-0.0001),height=(int)Math.Ceiling((union.Bottom-top)*sy-0.0001);
         if(width>16384||height>16384||(long)width*height>64000000)
         {
-            markers[index]=before;StatusText.Text="El lienzo supera el límite de 64 megapíxeles o 16384 píxeles por lado.";return;
+            if (before is null) { markers.RemoveAt(index); selectedPastedImage = -1; }
+            else markers[index] = before;
+            StatusText.Text="El lienzo supera el límite de 64 megapíxeles o 16384 píxeles por lado.";return false;
         }
         if(left==0&&top==0&&width==bitmap.PixelWidth&&height==bitmap.PixelHeight)
-        {pastedTransformUndo.Push(new(index,markers.Count,before,markers[index]));return;}
-        var previous=markers.ToArray();previous[index]=before;bool oldEdit=hasPixelEdit;
+        {if (before is not null) pastedTransformUndo.Push(new(index,markers.Count,before,markers[index]));return true;}
+        var previous = before is null ? markers.Take(index).ToArray() : markers.ToArray();
+        if (before is not null) previous[index] = before;
+        bool oldEdit = hasPixelEdit;
         var visual=new DrawingVisual();
         using(var drawing=visual.RenderOpen())drawing.DrawImage(bitmap,new Rect(-left,-top,bitmap.Width,bitmap.Height));
-        var expanded=new RenderTargetBitmap(width,height,bitmap.DpiX,bitmap.DpiY,PixelFormats.Pbgra32);expanded.Render(visual);expanded.Freeze();
+        var resized=new RenderTargetBitmap(width,height,bitmap.DpiX,bitmap.DpiY,PixelFormats.Pbgra32);resized.Render(visual);resized.Freeze();
         var offset=new Vector(-left,-top);
         for(int i=0;i<markers.Count;i++)
         {
@@ -353,9 +570,14 @@ public partial class MainWindow
             var curve=mark.Curve is {} c?new ArrowShape(c.Start+offset,c.End+offset,c.Control+offset):null;
             markers[i]=mark with {Geometry=geometry,PatchBounds=bounds,Curve=curve,Definition=mark.Definition is {} def?TransformDefinition(def,1,1,offset.X,offset.Y):null};
         }
-        Photo.Source=expanded;pastedAdornerBase=expanded;hasPixelEdit=true;
-        pastedTransformUndo.Push(new(index,markers.Count,before,markers[index],bitmap,previous,oldEdit));
+        baseBounds.Offset(offset);
+        imageFootprints.Add(resized, new ImageFootprint(baseBounds));
+        bool restoreCropFrame = inlineCropBitmap is not null && !inlineCropPending;
+        Photo.Source=resized;pastedAdornerBase=resized;hasPixelEdit=true;
+        pastedTransformUndo.Push(new(index,markers.Count,before ?? markers[index],markers[index],bitmap,previous,oldEdit));
         ResetPhotoView();UpdateMetadataFooter();
-        StatusText.Text="Lienzo ampliado · Ctrl + Z deshace la colocación y el tamaño.";
+        if (restoreCropFrame) EnableInlineCrop();
+        StatusText.Text="Lienzo ajustado · Ctrl + Z deshace la colocación y el tamaño.";
+        return true;
     }
 }

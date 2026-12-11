@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -28,7 +28,7 @@ public partial class MainWindow : Window
     private BitmapSource? rotationBasePhoto;
     private int rotationDegrees;
     private bool hasPixelEdit;
-    private int viewerBackgroundMode;
+    private int viewerBackgroundMode = 1;
     private bool coverPhoto;
     private double photoZoomMultiplier = 1;
 
@@ -84,6 +84,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         MarkerWidthSlider.ValueChanged+=MarkerWidthChanged;
+        MarkerWidthSlider.MouseDoubleClick+=ResetMarkerWidthOnDoubleClick;
         SyncMarkerWidthControl();
         TextSizeSlider.ValueChanged+=(_,e)=>EditSelectedElement("fontsize",e.NewValue);
         ArrowShadowSlider.ValueChanged+=(_,e)=>EditSelectedElement("shadow",e.NewValue);
@@ -413,6 +414,7 @@ public partial class MainWindow : Window
     {
         bool inGrid = IsFolderGridOpen;
         ApplyCompactMode();
+        ViewModeButton.Visibility = Visibility.Collapsed;
         BackgroundToggleButton.Visibility=inGrid||ActualWidth<900?Visibility.Collapsed:Visibility.Visible;
         BackgroundMenuItem.Visibility=inGrid?Visibility.Collapsed:Visibility.Visible;
         if (GridFooter is not null) GridFooter.Visibility = !zenMode && inGrid ? Visibility.Visible : Visibility.Collapsed;
@@ -474,6 +476,12 @@ public partial class MainWindow : Window
         try
         {
             path = Path.GetFullPath(path);
+            ViewerPreferences.LastGalleryImage = path;
+            ViewerPreferences.LastGalleryFolder = Path.GetDirectoryName(path);
+            selectedGalleryFolder = Path.GetDirectoryName(path);
+            gallerySignature = null;
+            if (selectedGalleryFolder is { } immediateFolder && Directory.Exists(immediateFolder))
+                UpdateGalleryFolderPicker(immediateFolder);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
         {
@@ -487,7 +495,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        CompletePhotoOpen(path, resetMarkup, GetFolderImages(path), rememberSelection);
+        CompletePhotoOpen(path, resetMarkup, GetOrderedFolderImages(path), rememberSelection);
     }
 
     private void CompletePhotoOpen(string path, bool resetMarkup, string[] images, bool rememberSelection = true)
@@ -509,10 +517,13 @@ public partial class MainWindow : Window
         folderImages = images;
         currentIndex = Array.FindIndex(folderImages, file =>
             StringComparer.OrdinalIgnoreCase.Equals(file, path));
+        selectedGalleryFolder = Path.GetDirectoryName(path);
+        gallerySignature = null;
         CloseFolderGrid();
         ShowPosition(rememberSelection);
         SetSlideShowPlaying(false);
         UpdateSlideShowAvailability();
+        RefreshGallery(true);
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -534,6 +545,12 @@ public partial class MainWindow : Window
 
         UpdatePastedHitTesting();
         if(HandlePastedImageDragKey(e))return;
+        if (activeCropRotationHandle is { } rotationHandle)
+        {
+            if (e.Key == Key.Escape) rotationHandle.CancelDrag();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && markerDrag is { Kind: MarkerKind.Crop })
         {
             ReleaseMouseCapture();
@@ -734,7 +751,7 @@ public partial class MainWindow : Window
         }
 
         gallerySignature = null;
-        folderImages = GetFolderImages(path);
+        folderImages = GetOrderedFolderImages(path);
         currentIndex = Array.FindIndex(folderImages, file => StringComparer.OrdinalIgnoreCase.Equals(file, path));
         Title = $"IMG Viewer — {Path.GetFileName(path)}";
         ShowPosition();
@@ -1081,6 +1098,25 @@ public partial class MainWindow : Window
         }
     }
 
+    private static BitmapSource CompositeOnWhite(BitmapSource bitmap)
+    {
+        if (bitmap.Format == PixelFormats.Bgr24 || bitmap.Format == PixelFormats.Bgr32 ||
+            bitmap.Format == PixelFormats.Rgb24) return bitmap;
+
+        var bounds = new Rect(0, 0, bitmap.Width, bitmap.Height);
+        var visual = new DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+        {
+            drawing.DrawRectangle(Brushes.White, null, bounds);
+            drawing.DrawImage(bitmap, bounds);
+        }
+        var opaque = new RenderTargetBitmap(bitmap.PixelWidth, bitmap.PixelHeight,
+            bitmap.DpiX, bitmap.DpiY, PixelFormats.Pbgra32);
+        opaque.Render(visual);
+        opaque.Freeze();
+        return opaque;
+    }
+
     private static void WritePhoto(BitmapSource bitmap, string destination, bool writeNewDestination, bool overwrite = true)
     {
         bool webp = IsWebP(destination);
@@ -1091,17 +1127,7 @@ public partial class MainWindow : Window
             ".jpg" or ".jpeg" => new JpegBitmapEncoder { QualityLevel = 95 },
             _ => throw new NotSupportedException("Formato de guardado no disponible.")
         };
-        if(encoder is JpegBitmapEncoder)
-        {
-            var visual=new DrawingVisual();
-            using(var drawing=visual.RenderOpen())
-            {
-                drawing.DrawRectangle(Brushes.White,null,new Rect(0,0,bitmap.Width,bitmap.Height));
-                drawing.DrawImage(bitmap,new Rect(0,0,bitmap.Width,bitmap.Height));
-            }
-            var opaque=new RenderTargetBitmap(bitmap.PixelWidth,bitmap.PixelHeight,bitmap.DpiX,bitmap.DpiY,PixelFormats.Pbgra32);
-            opaque.Render(visual);opaque.Freeze();bitmap=opaque;
-        }
+        if (encoder is JpegBitmapEncoder) bitmap = CompositeOnWhite(bitmap);
         encoder?.Frames.Add(BitmapFrame.Create(bitmap));
 
         // Encode beside the destination before replacing any existing file.
@@ -1248,12 +1274,20 @@ public partial class MainWindow : Window
 
     private bool TryShowPhotoAt(int index)
     {
-        if (!TryLoadPhoto(folderImages[index]))
+        string path = folderImages[index];
+        if (!TryLoadPhoto(path))
         {
             return false;
         }
 
         currentIndex = index;
+        string? folder = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
+        {
+            selectedGalleryFolder = folder;
+            ViewerPreferences.LastGalleryFolder = folder;
+            ViewerPreferences.LastGalleryImage = path;
+        }
         ShowPosition();
         return true;
     }
@@ -1276,6 +1310,26 @@ public partial class MainWindow : Window
         {
             return [path];
         }
+    }
+
+    private int GallerySortIndex => GallerySortPicker?.SelectedIndex ?? 0;
+
+    private string[] GetOrderedFolderImages(string path) => GetOrderedFolderImages(path, GallerySortIndex);
+
+    private static string[] GetOrderedFolderImages(string path, int sortIndex)
+    {
+        var files = GetFolderImages(path);
+        var comparer = StringComparer.CurrentCultureIgnoreCase;
+        IOrderedEnumerable<string> ordered = sortIndex switch
+        {
+            1 => files.OrderByDescending(file => Path.GetFileName(file), comparer),
+            2 => files.OrderBy(file => File.GetLastWriteTimeUtc(file)),
+            3 => files.OrderByDescending(file => File.GetLastWriteTimeUtc(file)),
+            4 => files.OrderBy(file => Path.GetExtension(file), comparer).ThenBy(file => Path.GetFileName(file), comparer),
+            5 => files.OrderByDescending(file => Path.GetExtension(file), comparer).ThenBy(file => Path.GetFileName(file), comparer),
+            _ => files.OrderBy(file => Path.GetFileName(file), comparer)
+        };
+        return ordered.ThenBy(file => file, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private static BitmapSource ReadPhotoBitmap(string path, int decodeWidth = 0)
