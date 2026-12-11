@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -124,6 +124,9 @@ public partial class MainWindow
             FreehandProperties.Visibility=Visibility.Collapsed;
             TextProperties.Visibility=def?.Kind==MarkerKind.Text?Visibility.Visible:Visibility.Collapsed;
             BlurProperties.Visibility=Visibility.Collapsed;
+            if (mark.IsPastedImage) return;
+            // A transparent color in an older draft must not make new marks invisible.
+            if (mark.Color is SolidColorBrush { Color.A: 0 }) return;
             markerBrush=mark.Color;
             markerColorKey=mark.Color is SolidColorBrush solid?MarkerColors.Children.OfType<Button>().Where(button=>((string)button.Tag).StartsWith("#")).FirstOrDefault(button=>(Color)ColorConverter.ConvertFromString((string)button.Tag)==solid.Color)?.Tag as string??solid.Color.ToString():FindGradientKey(mark.Color);
             UpdateMarkerColorChecks();

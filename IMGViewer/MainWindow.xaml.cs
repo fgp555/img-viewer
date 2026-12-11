@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -28,7 +28,7 @@ public partial class MainWindow : Window
     private BitmapSource? rotationBasePhoto;
     private int rotationDegrees;
     private bool hasPixelEdit;
-    private int viewerBackgroundMode;
+    private int viewerBackgroundMode = 1;
     private bool coverPhoto;
     private double photoZoomMultiplier = 1;
 
@@ -534,6 +534,12 @@ public partial class MainWindow : Window
 
         UpdatePastedHitTesting();
         if(HandlePastedImageDragKey(e))return;
+        if (activeCropRotationHandle is { } rotationHandle)
+        {
+            if (e.Key == Key.Escape) rotationHandle.CancelDrag();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && markerDrag is { Kind: MarkerKind.Crop })
         {
             ReleaseMouseCapture();
@@ -1081,6 +1087,25 @@ public partial class MainWindow : Window
         }
     }
 
+    private static BitmapSource CompositeOnWhite(BitmapSource bitmap)
+    {
+        if (bitmap.Format == PixelFormats.Bgr24 || bitmap.Format == PixelFormats.Bgr32 ||
+            bitmap.Format == PixelFormats.Rgb24) return bitmap;
+
+        var bounds = new Rect(0, 0, bitmap.Width, bitmap.Height);
+        var visual = new DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+        {
+            drawing.DrawRectangle(Brushes.White, null, bounds);
+            drawing.DrawImage(bitmap, bounds);
+        }
+        var opaque = new RenderTargetBitmap(bitmap.PixelWidth, bitmap.PixelHeight,
+            bitmap.DpiX, bitmap.DpiY, PixelFormats.Pbgra32);
+        opaque.Render(visual);
+        opaque.Freeze();
+        return opaque;
+    }
+
     private static void WritePhoto(BitmapSource bitmap, string destination, bool writeNewDestination, bool overwrite = true)
     {
         bool webp = IsWebP(destination);
@@ -1091,17 +1116,7 @@ public partial class MainWindow : Window
             ".jpg" or ".jpeg" => new JpegBitmapEncoder { QualityLevel = 95 },
             _ => throw new NotSupportedException("Formato de guardado no disponible.")
         };
-        if(encoder is JpegBitmapEncoder)
-        {
-            var visual=new DrawingVisual();
-            using(var drawing=visual.RenderOpen())
-            {
-                drawing.DrawRectangle(Brushes.White,null,new Rect(0,0,bitmap.Width,bitmap.Height));
-                drawing.DrawImage(bitmap,new Rect(0,0,bitmap.Width,bitmap.Height));
-            }
-            var opaque=new RenderTargetBitmap(bitmap.PixelWidth,bitmap.PixelHeight,bitmap.DpiX,bitmap.DpiY,PixelFormats.Pbgra32);
-            opaque.Render(visual);opaque.Freeze();bitmap=opaque;
-        }
+        if (encoder is JpegBitmapEncoder) bitmap = CompositeOnWhite(bitmap);
         encoder?.Frames.Add(BitmapFrame.Create(bitmap));
 
         // Encode beside the destination before replacing any existing file.

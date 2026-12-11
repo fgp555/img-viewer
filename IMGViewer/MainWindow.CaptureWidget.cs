@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
 namespace IMGViewer;
@@ -32,8 +32,6 @@ public partial class MainWindow
         captureWidget=new CaptureThumbnailWindow(bitmap,SaveCapture,()=> {
             ShowSessionCapture(capture);
             cloudView=false;historyView=true;galleryOpen=true;UpdateHistoryView();
-            viewerBackgroundMode=0;UpdateBackgroundToggle();
-            PhotoViewport.Background=(System.Windows.Media.Brush)FindResource("ViewerBackground");
             SetZenMode(false);toolsOpen=true;ArrowTool.IsChecked=true;ApplyWorkspaceLayout();
             if(Application.Current is App app) app.ShowViewer(); else { Show();Activate(); }
         }, autoError, captureOrigin);

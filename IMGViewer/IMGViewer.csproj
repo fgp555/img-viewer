@@ -16,6 +16,7 @@
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <Resource Include="Foto-en-foco.ico" />
+    <Resource Include="RotateLayer.cur" />
     <EmbeddedResource Include="FormatIcons\*.ico" LogicalName="IMGViewer.FormatIcons.%(Filename)%(Extension)" />
     <AssemblyMetadata Include="SingleFileUpdate" Value="$(PublishSingleFile)" />
     <AssemblyMetadata Include="SelfContainedPackage" Value="$(SelfContained)" />

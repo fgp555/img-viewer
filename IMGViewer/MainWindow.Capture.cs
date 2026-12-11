@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -245,9 +245,6 @@ public partial class MainWindow
         AddCaptureToHistory(timestamp);
         UpdateCaptureDestination();
         HideCaptureFrame();
-        viewerBackgroundMode = 0;
-        UpdateBackgroundToggle();
-        PhotoViewport.Background = (System.Windows.Media.Brush)FindResource("ViewerBackground");
         SetZenMode(false);
         toolsOpen = true;
         ArrowFormPicker.SelectedIndex = 0;

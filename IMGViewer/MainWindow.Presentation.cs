@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -38,7 +38,7 @@ public partial class MainWindow
         if(IsFolderGridOpen)return;
         viewerBackgroundMode = 1 - viewerBackgroundMode;
         UpdateBackgroundToggle();
-        PhotoViewport.Background = (Brush)FindResource(viewerBackgroundMode == 0 ? "ViewerBackground" : "TransparencyBackground");
+        PhotoSurfaceBackground.Background = (Brush)FindResource(viewerBackgroundMode == 0 ? "ViewerBackground" : "TransparencyBackground");
     }
     private void LoadGalleryFolders()
     {

@@ -323,6 +323,7 @@ public partial class MainWindow
                 "redo" => CanRedoEdit,
                 "duplicate" => HasSelectedEditableMarker,
                 "edittext" => HasSelectedEditableMarker&&markers[selectedPastedImage].Definition?.Kind==MarkerKind.Text,
+                "editbase" => CanEditBaseImage,
                 "paste" => !IsFolderGridOpen && !gridBatchInProgress,
                 "rename" => image && currentIndex >= 0,
                 "undo" => image && (markers.Count > 0 || CanUndoCrop || CanUndoPastedDelete || CanUndoElementEdit) || recycledPhotos.Count > 0,
@@ -358,6 +359,7 @@ public partial class MainWindow
             case "quickwebp": QuickConvertPhoto(".webp"); break;
             case "quickjpg": QuickConvertPhoto(".jpg"); break;
             case "copy": CopyWorkspaceImage(); break;
+            case "editbase": EditBaseImage(); break;
             case "paste": PasteClipboardImage(); break;
             case "newwindow": if(Application.Current is App viewerApp)viewerApp.OpenEmptyViewer(); break;
             case "minimize": WindowState = WindowState.Minimized; break;
@@ -444,7 +446,7 @@ public partial class MainWindow
         {
             BitmapSource rendered = inlineCropPending && ReferenceEquals(inlineCropBitmap, bitmap)
                 ? RenderInlineCrop(bitmap) : FlattenMarkers(bitmap);
-            Clipboard.SetImage(rendered);
+            Clipboard.SetImage(CompositeOnWhite(rendered));
             StatusText.Text = "Imagen copiada al portapapeles.";
             MinimizeAfterSuccessfulCopy();
         }

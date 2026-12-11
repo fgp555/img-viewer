@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
@@ -15,7 +15,7 @@ public partial class MainWindow
     private readonly HashSet<Guid> removedDrafts=[];
     private bool discardRecoveredDrafts;
     private sealed record DraftMark(string Geometry,string Color,double Opacity,double Width,bool Contrast,ArrowShape? Curve,Rect PatchBounds,double ShadowIntensity,bool HasPatch,bool IsPastedImage=false,DraftGradient? Gradient=null,ElementDefinition? Definition=null);
-    private sealed record DraftData(int Version,Guid Id,string Name,DateTime Created,string? FilePath,int Rotation,bool PixelEdit,bool HasSaved,bool HasRotationBase,DraftMark[] Marks);
+    private sealed record DraftData(int Version,Guid Id,string Name,DateTime Created,string? FilePath,int Rotation,bool PixelEdit,bool HasSaved,bool HasRotationBase,DraftMark[] Marks, Rect? BaseBounds = null);
     private sealed record DraftSnapshot(DraftData Data,BitmapSource Photo,BitmapSource Preview,BitmapSource? Saved,BitmapSource? RotationBase,BitmapSource?[] Patches);
     private static BitmapSource FrozenDraftBitmap(BitmapSource bitmap)
     {
@@ -45,7 +45,8 @@ public partial class MainWindow
     {
         var marks=capture.Marks.Select(mark=>new DraftMark(PathGeometry.CreateFromGeometry(mark.Geometry).ToString(CultureInfo.InvariantCulture),
             DraftBrushColor(mark.Color),mark.Color.Opacity,mark.Width,mark.Contrast,mark.Curve,mark.PatchBounds,mark.ShadowIntensity,mark.Patch is not null,mark.IsPastedImage,DraftBrushGradient(mark.Color),mark.Definition)).ToArray();
-        var data=new DraftData(1,capture.DraftId,capture.Name,capture.Created,capture.FilePath,capture.Rotation,capture.PixelEdit,capture.SavedPhoto is not null,capture.RotationBase is not null,marks);
+        var data=new DraftData(1,capture.DraftId,capture.Name,capture.Created,capture.FilePath,capture.Rotation,capture.PixelEdit,capture.SavedPhoto is not null,capture.RotationBase is not null,marks,
+            imageFootprints.TryGetValue(capture.Photo, out var footprint) ? footprint.Bounds : null);
         var snapshot=new DraftSnapshot(data,FrozenDraftBitmap(capture.Photo),FrozenDraftBitmap(capture.Preview),capture.SavedPhoto is null?null:FrozenDraftBitmap(capture.SavedPhoto),
             capture.RotationBase is null?null:FrozenDraftBitmap(capture.RotationBase),capture.Marks.Select(m=>m.Patch is null?null:FrozenDraftBitmap(m.Patch)).ToArray());
         return snapshot;
@@ -83,7 +84,22 @@ public partial class MainWindow
         using var state=zip.GetEntry("state.json")!.Open();
         var data=JsonSerializer.Deserialize<DraftData>(state)??throw new InvalidDataException("Borrador vacío.");
         if(data.Version!=1 || Path.GetFileNameWithoutExtension(path)!=data.Id.ToString("N"))throw new InvalidDataException("Borrador no compatible.");
-        BitmapSource Image(string name) {using var stream=(zip.GetEntry(name)??throw new InvalidDataException("Imagen ausente.")).Open();using var buffer=new MemoryStream();stream.CopyTo(buffer);buffer.Position=0;var image=BitmapFrame.Create(buffer,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);image.Freeze();return image;}
+        BitmapSource Image(string name)
+        {
+            using var stream = (zip.GetEntry(name) ?? throw new InvalidDataException("Imagen ausente.")).Open();
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            buffer.Position = 0;
+            var frame = BitmapFrame.Create(buffer, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            // A frozen frame can retain its decoder on the recovery thread.
+            int stride = checked((frame.PixelWidth * frame.Format.BitsPerPixel + 7) / 8);
+            var pixels = new byte[checked(stride * frame.PixelHeight)];
+            frame.CopyPixels(pixels, stride, 0);
+            var image = BitmapSource.Create(frame.PixelWidth, frame.PixelHeight, frame.DpiX, frame.DpiY,
+                frame.Format, frame.Palette, pixels, stride);
+            image.Freeze();
+            return image;
+        }
         if (zip.GetEntry("photo.png") is null && data.FilePath is { } savedPath)
         {
             BitmapSource saved = ReadPhotoBitmap(savedPath);
@@ -91,6 +107,13 @@ public partial class MainWindow
                 Photo=saved, Preview=saved, SavedPhoto=saved, RotationBase=saved };
         }
         var capture=new SessionCapture {DraftId=data.Id,Created=data.Created,Name=data.Name,FilePath=data.FilePath,Photo=Image("photo.png"),Preview=Image("preview.png"),SavedPhoto=data.HasSaved?Image("saved.png"):null,RotationBase=data.HasRotationBase?Image("rotation.png"):null,Rotation=data.Rotation,PixelEdit=data.PixelEdit};
+        Rect? recoveredBounds = data.BaseBounds;
+        if (recoveredBounds is null && data.Marks.Any(mark => mark.IsPastedImage) &&
+            capture.SavedPhoto is { } original &&
+            (capture.Photo.PixelWidth > original.PixelWidth || capture.Photo.PixelHeight > original.PixelHeight))
+            recoveredBounds = FindLegacyImageFootprint(capture.Photo);
+        if (recoveredBounds is Rect baseBounds && !baseBounds.IsEmpty)
+            imageFootprints.Add(capture.Photo, new ImageFootprint(baseBounds));
         for(int i=0;i<data.Marks.Length;i++)
         {
             var mark=data.Marks[i];var geometry=Geometry.Parse(mark.Geometry);geometry.Freeze();
@@ -99,6 +122,29 @@ public partial class MainWindow
         }
         return capture;
     }
+    private static Rect? FindLegacyImageFootprint(BitmapSource image)
+    {
+        var pixels = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+        int width = pixels.PixelWidth, height = pixels.PixelHeight;
+        var row = new byte[checked(width * 4)];
+        int left = width, top = height, right = -1, bottom = -1;
+        for (int y = 0; y < height; y++)
+        {
+            pixels.CopyPixels(new Int32Rect(0, y, width, 1), row, row.Length, 0);
+            for (int x = 0; x < width; x++)
+            {
+                if (row[x * 4 + 3] == 0) continue;
+                left = Math.Min(left, x);
+                right = Math.Max(right, x);
+                top = Math.Min(top, y);
+                bottom = y;
+            }
+        }
+        if (right < left || bottom < top) return null;
+        double sx = image.Width / width, sy = image.Height / height;
+        return new Rect(left * sx, top * sy, (right - left + 1) * sx, (bottom - top + 1) * sy);
+    }
+
     private void DeleteCaptureDraft(SessionCapture capture,bool removeFromHistory=true)
     {
         if(removeFromHistory)removedDrafts.Add(capture.DraftId);

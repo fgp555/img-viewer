@@ -55,6 +55,19 @@ internal static partial class Program
             copied.CopyPixels(new Int32Rect(40, 100, 180, 40), textPixels, 180 * 4, 0);
             Check(textPixels.Where((_, index) => index % 4 == 2).Any(red => red > 0),
                 "Copied image lost the text being edited");
+
+            var transparent = new WriteableBitmap(original.PixelWidth, original.PixelHeight, 96, 96, PixelFormats.Pbgra32, null);
+            photo.Source = transparent;
+            try
+            {
+                Call(window, "CopyWorkspaceImage");
+                var whiteCopy = new FormatConvertedBitmap(Clipboard.GetImage()!, PixelFormats.Bgra32, null, 0);
+                Check(Pixel(whiteCopy, 0, 0).All(channel => channel == 255),
+                    "Transparent clipboard background did not become opaque white");
+                Check(Pixel(whiteCopy, 120, 40)[2] > 200 && Pixel(whiteCopy, 120, 40)[0] < 50,
+                    "White background obscured the copied arrow");
+            }
+            finally { photo.Source = original; }
         }
         finally
         {
@@ -152,20 +165,90 @@ internal static partial class Program
                     window.ReleaseMouseCapture();Call(window,"SelectElementMoveTool");Call(window,"ResetPhotoView");
                     Call(window,"AddPastedImage",Bitmap(100,80,0,0,255));window.UpdateLayout();
                     var markers=(IList)Field(window,"markers")!;Check(markers.Count==1,"Paste did not add a layer");
-                    var actualBase=(BitmapSource)((Image)Field(window,"Photo")!).Source; double sx=actualBase.Width/400,sy=actualBase.Height/300; Rect initial=Bounds(markers[0]!);Check(Near(initial,new Rect(150*sx,110*sy,100*sx,80*sy)),"Initial paste placement incorrect: "+initial);
+                    var actualBase=(BitmapSource)((Image)Field(window,"Photo")!).Source; double sx=actualBase.Width/400,sy=actualBase.Height/300; Rect initial=Bounds(markers[0]!);Check(Near(initial,new Rect(50*sx,50*sy,100*sx,80*sy)),"Initial paste placement incorrect: "+initial);
+                    Call(window,"AddPastedImage",Bitmap(400,300,0,255,0));
+                    Check(Near(Bounds(markers[1]!),new Rect(50*sx,50*sy,400*sx,300*sy)),"Full-size paste was resized or misplaced");
+                    Check(photoElement.Source is BitmapSource { PixelWidth: 450, PixelHeight: 350 },"Full-size paste was clipped");
+                    Call(window,"UndoWorkspace");
+                    Check(ReferenceEquals(photoElement.Source,actualBase)&&markers.Count==1,"Undo did not restore the canvas after full-size paste");
+                    Rect Snap(Rect moving, Rect target) =>
+                        ((ValueTuple<Rect, Orientation?>)Call(null,"SnapPastedBounds",moving,new[] { target },8.0,8.0)!).Item1;
+                    var fixedImage = new Rect(0,0,100,80);
+                    Check(Snap(new Rect(105,10,60,50),fixedImage).Left==100,"Magnetic join left a gap");
+                    Check(Snap(new Rect(96,10,60,50),fixedImage).Left==100,"Magnetic join left an overlap");
+                    Check(Snap(new Rect(20,85,60,50),fixedImage).Top==80,"Vertical magnetic join failed");
+                    Check(Snap(new Rect(105,100,60,50),fixedImage).Left==105,"Unrelated edges snapped");
+                    var frame = new Rect(0,0,400,300);
+                    Rect Align(Rect joined, Orientation? axis = null) => (Rect)Call(null,"AlignPastedToFrame",joined,axis,frame,fixedImage,8.0,8.0)!;
+                    Check(Near(Align(new Rect(3,4,60,50)),new Rect(0,0,60,50)),
+                        "Paste stopped snapping to the frame's left and top edges");
+                    Check(Near(Align(new Rect(336,246,60,50)),new Rect(340,250,60,50)),
+                        "Paste stopped snapping to the frame's right and bottom edges");
+                    Check(Near(Align(new Rect(100,4,60,50),Orientation.Horizontal),new Rect(100,0,60,50)),
+                        "Frame alignment interfered with joining images");
+                    var cropBody = (Thumb)((IDictionary)Field(window,"pastedImageBodies")!)[0]!;
+                    var layerView = (Rect)Call(window,"PastedImageViewBounds",initial)!;
+                    Call(window,"BeginPastedImageGesture",0,cropBody);
+                    Set(window,"pastedMovePointer",new Point(0,0));
+                    Call(window,"CropPastedImageAt","nw",new Point(layerView.Width/4,layerView.Height/4));
+                    var croppedLayer = markers[0]!;
+                    Check(croppedLayer.GetType().GetProperty("Patch")!.GetValue(croppedLayer) is BitmapSource
+                        { PixelWidth: 75, PixelHeight: 60 } &&
+                        Near(Bounds(croppedLayer),new Rect(75*sx,70*sy,75*sx,60*sy)),
+                        "Corner crop scaled the layer or moved the opposite corner");
+                    Call(window,"CompletePastedImageGesture",false);
+                    Call(window,"UndoWorkspace");
+                    Check(Near(Bounds(markers[0]!),initial),"Undo did not restore the cropped layer");
+                    var drawingBrushBeforeLayerSelection = Field(window,"markerBrush");
+                    Call(window,"EditBaseImage");
+                    Check(ReferenceEquals(Field(window,"markerBrush"), drawingBrushBeforeLayerSelection),
+                        "Selecting the original image layer made new arrows invisible");
+                    Check(markers.Count==2 && (int)Field(window,"selectedPastedImage")! == 0 &&
+                          Near(Bounds(markers[0]!),new Rect(0,0,actualBase.Width,actualBase.Height)),
+                          "Editing the original did not select its layer at its original size");
+                    var baseLayerExport = (BitmapSource)Call(window,"FlattenMarkers",photoElement.Source)!;
+                    Check(Pixel(baseLayerExport,10,10)[0]==255 && Pixel(baseLayerExport,75,75)[2]==255,
+                        "Editing the original changed its appearance or covered the pasted image");
+                    Call(window,"UndoWorkspace");
+                    Check(ReferenceEquals(photoElement.Source,actualBase) && markers.Count==1,
+                        "Undo did not restore the original base and pasted image");
+                    var rotateBody = (Thumb)((IDictionary)Field(window,"layerRotationHandles")!)["se"]!;
+                    Call(window,"BeginPastedImageGesture",0,rotateBody);
+                    Set(window,"layerRotationCenter",(Point?)new Point(1,1));
+                    Set(window,"layerRotationAngle",90.0);
+                    Call(window,"CommitLayerRotation");
+                    var rotated = markers[0]!;
+                    Check(rotated.GetType().GetProperty("Patch")!.GetValue(rotated) is BitmapSource { PixelWidth: 80, PixelHeight: 100 } &&
+                          Near(Bounds(rotated),new Rect(60*sx,40*sy,80*sx,100*sy)),
+                          "Layer rotation lost the center or did not rotate its pixels");
+                    Set(window,"layerRotationCenter",null);
+                    Call(window,"CompletePastedImageGesture",false);
+                    Call(window,"UndoWorkspace");
+                    Check(Near(Bounds(markers[0]!),initial),"Undo did not restore the layer after rotation");
                     var flattened=(BitmapSource)Call(window,"FlattenMarkers",actualBase)!;
-                    Check(Pixel(flattened,200,150)[2]==255,"Pasted image absent from export");Check(Pixel(flattened,10,10)[0]==255,"Base image was not preserved");
+                    Check(Pixel(flattened,75,75)[2]==255,"Pasted image absent from export");Check(Pixel(flattened,10,10)[0]==255,"Base image was not preserved");
                     var zoom=(ScaleTransform)Field(window,"PhotoZoom")!;zoom.ScaleX=zoom.ScaleY=2;Call(window,"SetPhotoPan",0.0,0.0);window.UpdateLayout();
                     var full=(Rect)Call(window,"PastedImageViewBounds",new Rect(0,0,actualBase.Width,actualBase.Height))!;
                     var bodies=(IDictionary)Field(window,"pastedImageBodies")!;var body=(Thumb)bodies[0]!;
+                    Call(window,"BeginPastedImageGesture",0,body);
+                    Set(window,"pastedMovePointer",new Point(200,200));
+                    var nearEdge = new Point(200 - 50*full.Width/400 + 3,200);
+                    Call(window,"MovePastedImageAt",0,nearEdge);
+                    Check(Math.Abs(Bounds(markers[0]!).Left)<0.001,"Drag did not snap to the frame");
+                    for (int sample=0; sample<8; sample++)
+                        Call(window,"MovePastedImageAt",0,nearEdge);
+                    Check(Math.Abs(Bounds(markers[0]!).Left)<0.001,"Stationary pointer detached from the snap");
+                    Call(window,"MovePastedImageAt",0,nearEdge+new Vector(12,0));
+                    Check(Bounds(markers[0]!).Left>0,"Moving away did not release the snap");
+                    Call(window,"CompletePastedImageGesture",true);
                     Call(window,"BeginPastedImageGesture",0,body);Call(window,"ChangePastedImage",0,null,40*full.Width/400,30*full.Height/300);Call(window,"CompletePastedImageGesture",false);
-                    Check(Near(Bounds(markers[0]!),new Rect(190*sx,140*sy,100*sx,80*sy)),"Move did not map viewport delta through zoom");
+                    Check(Near(Bounds(markers[0]!),new Rect(90*sx,80*sy,100*sx,80*sy)),"Move did not map viewport delta through zoom");
                     Call(window,"BeginPastedImageGesture",0,body);Call(window,"ChangePastedImage",0,"se",40*full.Width/400,32*full.Height/300);Call(window,"CompletePastedImageGesture",false);
                     var enlarged=Bounds(markers[0]!);Check(Math.Abs(enlarged.Width-140*sx)<0.001&&Math.Abs(enlarged.Height-112*sy)<0.001,"Resize did not preserve aspect ratio");
-                    Call(window,"UndoWorkspace");Check(Near(Bounds(markers[0]!),new Rect(190*sx,140*sy,100*sx,80*sy)),"Undo resize failed");Call(window,"UndoWorkspace");Check(Near(Bounds(markers[0]!),initial),"Undo move failed");
+                    Call(window,"UndoWorkspace");Check(Near(Bounds(markers[0]!),new Rect(90*sx,80*sy,100*sx,80*sy)),"Undo resize failed");Call(window,"UndoWorkspace");Check(Near(Bounds(markers[0]!),initial),"Undo move failed");
                     Call(window,"BeginPastedImageGesture",0,body);Call(window,"ChangePastedImage",0,null,5000.0,5000.0);Call(window,"CompletePastedImageGesture",true);Check(Near(Bounds(markers[0]!),initial),"Canceled move changed layer");
                     Call(window,"AddPastedImage",Bitmap(60,60,0,255,0));Check(markers.Count==2,"Second paste missing");
-                    flattened=(BitmapSource)Call(window,"FlattenMarkers",actualBase)!;Check(Pixel(flattened,200,150)[1]==255,"Image stacking order incorrect");
+                    flattened=(BitmapSource)Call(window,"FlattenMarkers",actualBase)!;Check(Pixel(flattened,75,75)[1]==255,"Image stacking order incorrect");
                     Call(window,"UndoWorkspace");Check(markers.Count==1,"Undo second paste failed");
                     var model=Activator.CreateInstance(Type.GetNestedType("SessionCapture",BindingFlags.NonPublic)!,true)!;var modelType=model.GetType();
                     modelType.GetProperty("Photo")!.SetValue(model,actualBase);modelType.GetProperty("Preview")!.SetValue(model,Call(window,"FlattenMarkers",actualBase));
@@ -222,7 +305,17 @@ internal static partial class Program
                     zoom.ScaleX=zoom.ScaleY=1;Call(window,"SetPhotoPan",0.0,0.0);window.UpdateLayout();
                     full=(Rect)Call(window,"PastedImageViewBounds",new Rect(0,0,actualBase.Width,actualBase.Height))!;
                     Call(window,"BeginPastedImageGesture",0,body);Call(window,"ChangePastedImage",0,null,400*full.Width/400,0.0);Call(window,"CompletePastedImageGesture",false);
-                    Check(((BitmapSource)((Image)Field(window,"Photo")!).Source).PixelWidth==650,"Drag outside did not expand on release");
+                    Check(((BitmapSource)((Image)Field(window,"Photo")!).Source).PixelWidth==550,"Drag outside did not expand on release");
+                    var expandedCanvas = (BitmapSource)photoElement.Source;
+                    window.UpdateLayout();
+                    var expandedView = (Rect)Call(window,"PastedImageViewBounds",new Rect(0,0,expandedCanvas.Width,expandedCanvas.Height))!;
+                    Call(window,"BeginPastedImageGesture",0,body);
+                    Call(window,"ChangePastedImage",0,null,-400*expandedView.Width/550,0.0);
+                    Call(window,"CompletePastedImageGesture",false);
+                    Check(photoElement.Source is BitmapSource { PixelWidth: 400, PixelHeight: 300 } &&
+                          Near(Bounds(markers[0]!),initial),$"Returning a layer left empty space in the canvas: {((BitmapSource)photoElement.Source).PixelWidth} x {((BitmapSource)photoElement.Source).PixelHeight}, {Bounds(markers[0]!)}, expected {initial}");
+                    Call(window,"UndoWorkspace");
+                    Check(ReferenceEquals(photoElement.Source,expandedCanvas),"Undo shrink did not restore the expanded canvas");
                     Call(window,"UndoWorkspace");Check(ReferenceEquals(((Image)Field(window,"Photo")!).Source,actualBase),"Undo outside drag failed");
                     Set(window,"selectedPastedImage",0);
                     Check((bool)Call(window,"DeleteSelectedPastedImage")!,"Delete selected image failed");
@@ -478,7 +571,25 @@ internal static partial class Program
                     // Regression: old code could leave an active capture with an empty workspace.
                     ((Image)Field(window,"Photo")!).Source=null;((FrameworkElement)Field(window,"EmptyState")!).Visibility=Visibility.Visible;
                     Call(window,"ShowSessionCapture",model,false);Check(((Image)Field(window,"Photo")!).Source is not null&&markers.Count==1,"Stale active capture prevented recovery");
+                    var workerRecovered = Task.Run(() => Call(null, "ReadCaptureDraft", draft)!).GetAwaiter().GetResult();
+                    removedDrafts.Add(Id(workerRecovered));
+                    for (int attempt = 0; attempt < 3; attempt++)
+                    {
+                        Call(window, "ShowSessionCapture", other, false);
+                        Call(window, "ShowSessionCapture", workerRecovered, false);
+                        Check(markers.Count > 0 && ((Image)Field(window, "MarkerOverlay")!).Source is not null,
+                            "Switching captures lost the overlay recovered on a worker thread");
+                    }
                     CheckCopyAndEscape(window, other, baseBitmap, markers);
+                    var cropPhoto = (Image)Field(window,"Photo")!;
+                    var cropOriginal = cropPhoto.Source;
+                    Call(window,"ApplyCropRotation",90.0);
+                    Check(cropPhoto.Source is BitmapSource { PixelWidth: 300, PixelHeight: 400 },
+                        "Rotation from crop frame did not rotate the full image");
+                    Check(((Canvas)Field(window,"InlineCropCanvas")!).Visibility == Visibility.Visible,
+                        "Rotation closed the crop tool");
+                    Call(window,"UndoWorkspace");
+                    Check(ReferenceEquals(cropPhoto.Source,cropOriginal),"Undo did not restore the picture before crop rotation");
                     CheckGalleryAndReopen(app, window, folder, original, model, other);
                     CheckImageFormats(window, folder);
                     Type.GetProperty("activeCapture",Flags)!.SetValue(window,null);

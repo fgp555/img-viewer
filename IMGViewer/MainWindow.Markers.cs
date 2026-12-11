@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -512,7 +512,13 @@ public partial class MainWindow
     private void DrawMarkers(DrawingContext drawing, BitmapSource bitmap, Geometry? preview)
     {
         drawing.PushClip(new RectangleGeometry(new Rect(0, 0, bitmap.Width, bitmap.Height)));
-        for(int index=0;index<markers.Count;index++)if(inlineText is null||index!=inlineTextIndex)DrawStyledMark(drawing,markers[index]);
+        for (int index = 0; index < markers.Count; index++)
+        {
+            if (inlineText is not null && index == inlineTextIndex) continue;
+            if (layerRotationCenter is not null && pastedImageGesture?.Index == index)
+                DrawLayerRotationPreview(drawing, markers[index]);
+            else DrawStyledMark(drawing, markers[index]);
+        }
         if (preview is not null && markerDrag is { Kind: MarkerKind.Blur or MarkerKind.Text or MarkerKind.Crop })
             drawing.DrawGeometry(new SolidColorBrush(Color.FromArgb(60, 100, 160, 230)), new Pen(Brushes.White, 1), preview);
         else if (preview is not null)
